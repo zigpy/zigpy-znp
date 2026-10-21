@@ -670,6 +670,103 @@ async def test_request_aps_no_ack_persistent(device, make_application):
 
 
 @pytest.mark.parametrize("device", [FormedLaunchpadCC26X2R1])
+@pytest.mark.parametrize("force_route_discovery", [True, False])
+async def test_request_force_route_discovery(
+    device, force_route_discovery, make_application, mocker
+):
+    # zigpy sets `FORCE_ROUTE_DISCOVERY` on retries. Z-Stack keeps using an ACTIVE
+    # route that silently drops frames, so the route must be rediscovered first.
+    app, znp_server = make_application(server_cls=device)
+
+    await app.startup(auto_form=False)
+
+    mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.1)
+    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 1
+
+    device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
+
+    sent = []
+
+    def route_discovery_replier(req):
+        sent.append("route_discovery")
+        return c.ZDO.ExtRouteDisc.Rsp(Status=t.Status.SUCCESS)
+
+    def data_request_replier(req):
+        sent.append("data_request")
+        return c.AF.DataRequestExt.Rsp(Status=t.Status.SUCCESS)
+
+    znp_server.reply_to(
+        c.ZDO.ExtRouteDisc.Req(
+            Dst=device.nwk, Options=c.zdo.RouteDiscoveryOptions.UNICAST, partial=True
+        ),
+        responses=[route_discovery_replier],
+    )
+
+    znp_server.reply_to(
+        c.AF.DataRequestExt.Req(partial=True),
+        responses=[
+            data_request_replier,
+            c.AF.DataConfirm.Callback(Status=t.Status.SUCCESS, Endpoint=1, TSN=1),
+        ],
+    )
+
+    await app.request(
+        device=device,
+        profile=260,
+        cluster=1,
+        src_ep=1,
+        dst_ep=1,
+        sequence=1,
+        data=b"\x00",
+        force_route_discovery=force_route_discovery,
+    )
+
+    if force_route_discovery:
+        assert sent == ["route_discovery", "data_request"]
+    else:
+        assert sent == ["data_request"]
+
+    await app.shutdown()
+
+
+@pytest.mark.parametrize("device", [FormedLaunchpadCC26X2R1])
+async def test_request_force_route_discovery_failure(device, make_application, mocker):
+    # A failed forced route discovery must not keep the request from being sent
+    app, znp_server = make_application(server_cls=device)
+
+    await app.startup(auto_form=False)
+
+    mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.1)
+    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 1
+
+    device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
+
+    # The server has no handler for `ZDO.ExtRouteDisc`, so it is not recognized
+    data_request = znp_server.reply_to(
+        c.AF.DataRequestExt.Req(partial=True),
+        responses=[
+            c.AF.DataRequestExt.Rsp(Status=t.Status.SUCCESS),
+            c.AF.DataConfirm.Callback(Status=t.Status.SUCCESS, Endpoint=1, TSN=1),
+        ],
+    )
+
+    await app.request(
+        device=device,
+        profile=260,
+        cluster=1,
+        src_ep=1,
+        dst_ep=1,
+        sequence=1,
+        data=b"\x00",
+        force_route_discovery=True,
+    )
+
+    assert data_request.call_count == 1
+
+    await app.shutdown()
+
+
+@pytest.mark.parametrize("device", [FormedLaunchpadCC26X2R1])
 async def test_request_recovery_route_rediscovery_then_assoc_failure(
     device, make_application
 ):
