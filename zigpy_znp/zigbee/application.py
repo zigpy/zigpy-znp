@@ -959,11 +959,13 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             # until a network status error removes it, so a route that silently drops
             # frames past the first hop would be reused for every attempt. Rediscover
             # the route explicitly before sending. This is best effort: the request is
-            # still sent if the discovery itself fails.
+            # still sent if the discovery itself fails. While disconnected there is no
+            # route to discover, and the send below reports the lost connection.
             if (
                 zigpy.types.TransmitOptions.FORCE_ROUTE_DISCOVERY in packet.tx_options
                 and dst_addr.mode == t.AddrMode.NWK
                 and dst_addr.address != self.state.node_info.nwk
+                and self._znp is not None
             ):
                 try:
                     await self._discover_route(dst_addr.address)
