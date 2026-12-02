@@ -328,7 +328,10 @@ class BaseServerZNP(ZNP):
 
     async def _send_responses(self, request, responses):
         async for response in self._flatten_responses(request, responses):
-            await asyncio.sleep(0.001)
+            # Yield one event loop pass before each reply, so whoever the previous reply
+            # woke up runs before the next one is sent. No real timer: tests exchange
+            # thousands of frames
+            await asyncio.sleep(0)
             LOGGER.debug("Replying to %s with %s", request, response)
             self.send(response)
 
@@ -364,7 +367,13 @@ class BaseServerZNP(ZNP):
         return callback_mock
 
     def send(self, response):
-        if response is not None and self._uart is not None:
+        # A reply still queued when the test disconnects is dropped, like a frame sent
+        # to a closed port
+        if (
+            response is not None
+            and self._uart is not None
+            and self._uart._transport is not None
+        ):
             self._uart.send(response.to_frame(align=self.align_structs))
 
     def close(self):
