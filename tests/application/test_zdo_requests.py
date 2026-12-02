@@ -23,6 +23,7 @@ async def test_mgmt_nwk_update_req(
     device, nwk_update_id, change_channel, make_application, mocker
 ):
     mocker.patch("zigpy.application.CHANNEL_CHANGE_SETTINGS_RELOAD_DELAY_S", 0.1)
+    mocker.patch("zigpy.application.CHANNEL_CHANGE_BROADCAST_DELAY_S", 0.01)
 
     app, znp_server = make_application(server_cls=device)
 
