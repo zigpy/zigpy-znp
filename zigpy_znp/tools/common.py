@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import argparse
 import logging
+import socket
 import sys
 import typing
 
-import coloredlogs
+import colorlog
 import jsonschema
 
 import zigpy_znp.logger as log
@@ -116,6 +117,46 @@ def validate_backup_json(backup: t.JSONType) -> None:
     jsonschema.validate(backup, schema=OPEN_COORDINATOR_BACKUP_SCHEMA)
 
 
+def _configure_cli_logging() -> None:
+    """Configure a colored console handler without duplicating it."""
+    root_logger = logging.getLogger()
+    handler = next(
+        (
+            handler
+            for handler in root_logger.handlers
+            if isinstance(handler, logging.StreamHandler)
+            and handler.stream is sys.stderr
+        ),
+        None,
+    )
+    if handler is None:
+        handler = logging.StreamHandler()
+        root_logger.addHandler(handler)
+
+    handler.setLevel(logging.NOTSET)
+    handler.setFormatter(
+        colorlog.ColoredFormatter(
+            fmt=(
+                "%(green)s%(asctime)s.%(msecs)03d%(reset)s"
+                " %(green)s%(hostname)s%(reset)s"
+                " %(blue)s%(name)s%(reset)s"
+                " %(log_color)s%(levelname)s%(reset)s %(message)s"
+            ),
+            datefmt="%Y-%m-%d %H:%M:%S",
+            defaults={"hostname": socket.gethostname()},
+            log_colors={
+                "TRACE": "thin_green",
+                "DEBUG": "green",
+                "INFO": "",
+                "WARNING": "yellow",
+                "ERROR": "red",
+                "CRITICAL": "bold_red",
+            },
+            stream=handler.stream,
+        )
+    )
+
+
 class CustomArgumentParser(argparse.ArgumentParser):
     def parse_args(self, args: typing.Sequence[str] | None = None, namespace=None):
         args = super().parse_args(args, namespace)
@@ -128,22 +169,8 @@ class CustomArgumentParser(argparse.ArgumentParser):
         verbosity = args.verbosity
         log_level = LOG_LEVELS[min(max(0, verbosity), len(LOG_LEVELS) - 1)]
 
-        # coloredlogs uses "spam" for level 5, not "trace"
-        level_styles = coloredlogs.DEFAULT_LEVEL_STYLES.copy()
-        level_styles["trace"] = level_styles["spam"]
-
         logging.getLogger().setLevel(log_level)
-
-        coloredlogs.install(
-            fmt=(
-                "%(asctime)s.%(msecs)03d"
-                " %(hostname)s"
-                " %(name)s"
-                " %(levelname)s %(message)s"
-            ),
-            level=log_level,
-            level_styles=level_styles,
-        )
+        _configure_cli_logging()
 
         return args
 
