@@ -16,7 +16,7 @@ requires-python = ">=3.11"
 dependencies = [
     "zigpy>=1.5.0",
     "voluptuous",
-    "colorlog",
+    "colorlog>=6.7.0",
     "jsonschema",
 ]
 

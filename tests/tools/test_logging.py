@@ -38,15 +38,18 @@ def test_logging_level_parser(verbosity, level, mocker):
     assert logging.getLogger().level == level
 
 
-def test_cli_logging_format_and_handler_reuse(mocker, capsys):
+def test_cli_logging_format_and_handler_reuse(mocker, capsys, monkeypatch):
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
     logger = logging.Logger("zigpy_znp_test", level=logging.INFO)
     mocker.patch("zigpy_znp.tools.common.logging.getLogger", return_value=logger)
 
     _configure_cli_logging()
+    handler = logger.handlers[0]
+    handler.setLevel(logging.WARNING)
     _configure_cli_logging()
     logger.info("test message")
 
-    assert len(logger.handlers) == 1
+    assert logger.handlers == [handler]
     output = capsys.readouterr().err
     assert re.fullmatch(
         rf"\d{{4}}-\d{{2}}-\d{{2}} \d{{2}}:\d{{2}}:\d{{2}}\.\d{{3}} "
@@ -55,7 +58,8 @@ def test_cli_logging_format_and_handler_reuse(mocker, capsys):
     )
 
 
-def test_cli_logging_colors_trace_level(mocker):
+def test_cli_logging_colors_trace_level(mocker, monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
     stream = io.StringIO()
     stream.isatty = lambda: True
     logger = logging.Logger("zigpy_znp_test", level=_TRACE)

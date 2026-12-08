@@ -133,6 +133,7 @@ def _configure_cli_logging() -> None:
         handler = logging.StreamHandler()
         root_logger.addHandler(handler)
 
+    handler.setLevel(logging.NOTSET)
     handler.setFormatter(
         colorlog.ColoredFormatter(
             fmt=(
