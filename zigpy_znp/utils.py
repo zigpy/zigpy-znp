@@ -183,15 +183,23 @@ def combine_concurrent_calls(
         # XXX: all args and kwargs are assumed to be hashable
         key = tuple(bound.arguments.items())
 
-        if key in tasks:
-            return await tasks[key]
+        task = tasks.get(key)
 
-        tasks[key] = asyncio.create_task(function(*args, **kwargs))
+        if task is None or task.done():
+            task = asyncio.create_task(function(*args, **kwargs))
+            tasks[key] = task
 
-        try:
-            return await tasks[key]
-        finally:
-            assert tasks[key].done()
-            del tasks[key]
+            def remove_task(done_task: asyncio.Task) -> None:
+                if tasks.get(key) is done_task:
+                    del tasks[key]
+
+                # If every caller was cancelled, nobody is left to receive the error
+                if not done_task.cancelled():
+                    done_task.exception()
+
+            task.add_done_callback(remove_task)
+
+        # The call is shared: cancelling one caller must not cancel it for the others
+        return await asyncio.shield(task)
 
     return replacement

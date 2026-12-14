@@ -1,4 +1,5 @@
 import asyncio
+import gc
 
 import pytest
 
@@ -133,3 +134,71 @@ async def test_combine_concurrent_calls():
             await coro
 
     assert f.slow_error_calls == 2
+
+
+async def test_combine_concurrent_calls_cancellation():
+    """Cancelling one caller must not cancel the call shared with the other callers."""
+
+    calls = 0
+
+    @combine_concurrent_calls
+    async def slow(n):
+        nonlocal calls
+        await asyncio.sleep(0.1)
+        calls += 1
+        return n
+
+    # The caller that started the shared call is cancelled: the joiner still gets
+    # the result
+    first = asyncio.create_task(slow(1))
+    joiner = asyncio.create_task(slow(1))
+    await asyncio.sleep(0.01)
+
+    first.cancel()
+
+    assert await joiner == 1
+    assert first.cancelled()
+    assert calls == 1
+
+    # A caller that joined an existing call is cancelled: the first caller still gets
+    # the result
+    first = asyncio.create_task(slow(2))
+    joiner = asyncio.create_task(slow(2))
+    await asyncio.sleep(0.01)
+
+    joiner.cancel()
+
+    assert await first == 2
+    assert joiner.cancelled()
+    assert calls == 2
+
+    # A new call is started once the shared one has finished
+    assert await slow(2) == 2
+    assert calls == 3
+
+
+async def test_combine_concurrent_calls_cancelled_callers_error(caplog):
+    """An error of a shared call whose callers were all cancelled is not left unseen."""
+
+    @combine_concurrent_calls
+    async def slow_error(n):
+        await asyncio.sleep(0.1)
+        raise RuntimeError("failed")
+
+    caller = asyncio.create_task(slow_error(1))
+    await asyncio.sleep(0.01)
+
+    caller.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+
+    # Let the shared call fail with nobody waiting for it
+    await asyncio.sleep(0.2)
+    gc.collect()
+
+    assert "exception was never retrieved" not in caplog.text
+
+    # The failed call is gone from the cache: a new call runs again
+    with pytest.raises(RuntimeError):
+        await slow_error(1)
