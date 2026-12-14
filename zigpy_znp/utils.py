@@ -165,6 +165,15 @@ class CatchAllResponse:
         return True
 
 
+def _log_abandoned_call_error(task: asyncio.Task) -> None:
+    """Log the error of a combined call that was cancelled with no caller left."""
+
+    if not task.cancelled() and task.exception() is not None:
+        LOGGER.debug(
+            "Combined call failed after it was cancelled", exc_info=task.exception()
+        )
+
+
 def combine_concurrent_calls(
     function: typing.CoroutineFunction,
 ) -> typing.CoroutineFunction:
@@ -194,8 +203,11 @@ def combine_concurrent_calls(
 
         try:
             # The call is shared: cancelling one caller must not cancel it for the
-            # others
-            return await asyncio.shield(task)
+            # others. Cancelling `asyncio.wait` leaves the task alone, and unlike
+            # `asyncio.shield` it doesn't log the task's exception as unhandled when
+            # the caller that would have received it was cancelled.
+            await asyncio.wait({task})
+            return task.result()
         finally:
             waiters[task] -= 1
 
@@ -206,8 +218,13 @@ def combine_concurrent_calls(
                 if tasks.get(key) is task:
                     del tasks[key]
 
-                # Every caller was cancelled before the call finished: stop it
                 if not task.done():
+                    # Every caller was cancelled before the call finished: stop it
                     task.cancel()
+                    task.add_done_callback(_log_abandoned_call_error)
+                elif not task.cancelled():
+                    # A caller cancelled after the call finished never receives its
+                    # error: mark it as retrieved
+                    task.exception()
 
     return replacement

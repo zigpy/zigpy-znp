@@ -1,4 +1,6 @@
 import asyncio
+import gc
+import logging
 
 import pytest
 
@@ -181,6 +183,7 @@ async def test_combine_concurrent_calls_all_callers_cancelled():
 
     started = 0
     cancelled = 0
+    gate = asyncio.Event()
 
     @combine_concurrent_calls
     async def slow(n):
@@ -188,7 +191,7 @@ async def test_combine_concurrent_calls_all_callers_cancelled():
         started += 1
 
         try:
-            await asyncio.sleep(0.1)
+            await gate.wait()
         except asyncio.CancelledError:
             cancelled += 1
             raise
@@ -215,7 +218,67 @@ async def test_combine_concurrent_calls_all_callers_cancelled():
 
     caller.cancel()
     late = asyncio.create_task(slow(2))
+    await asyncio.sleep(0.01)
+
+    gate.set()
 
     assert await late == 2
     assert caller.cancelled()
     assert (started, cancelled) == (3, 2)
+
+
+async def test_combine_concurrent_calls_cancelled_caller_error():
+    """A shared call's error reaches the remaining caller and is not logged."""
+
+    loop = asyncio.get_running_loop()
+    unhandled = []
+    old_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda loop, context: unhandled.append(context))
+
+    @combine_concurrent_calls
+    async def slow_error(n):
+        await asyncio.sleep(0.1)
+        raise RuntimeError("failed")
+
+    try:
+        first = asyncio.create_task(slow_error(1))
+        joiner = asyncio.create_task(slow_error(1))
+        await asyncio.sleep(0.01)
+
+        first.cancel()
+
+        with pytest.raises(RuntimeError):
+            await joiner
+
+        await asyncio.sleep(0.01)
+    finally:
+        loop.set_exception_handler(old_handler)
+
+    assert first.cancelled()
+    assert unhandled == []
+
+
+async def test_combine_concurrent_calls_cancelled_call_error(caplog):
+    """An error a cancelled shared call ends with is logged, not left unretrieved."""
+
+    @combine_concurrent_calls
+    async def cleanup_error(n):
+        try:
+            await asyncio.sleep(10)
+        finally:
+            raise RuntimeError("cleanup failed")
+
+    caller = asyncio.create_task(cleanup_error(1))
+    await asyncio.sleep(0.01)
+
+    with caplog.at_level(logging.DEBUG):
+        caller.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+
+        await asyncio.sleep(0.01)
+        gc.collect()
+
+    assert "Combined call failed after it was cancelled" in caplog.text
+    assert "exception was never retrieved" not in caplog.text
