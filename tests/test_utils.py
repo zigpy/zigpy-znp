@@ -1,5 +1,4 @@
 import asyncio
-import gc
 
 import pytest
 
@@ -177,28 +176,46 @@ async def test_combine_concurrent_calls_cancellation():
     assert calls == 3
 
 
-async def test_combine_concurrent_calls_cancelled_callers_error(caplog):
-    """An error of a shared call whose callers were all cancelled is not left unseen."""
+async def test_combine_concurrent_calls_all_callers_cancelled():
+    """A shared call is cancelled once every caller waiting for it was cancelled."""
+
+    started = 0
+    cancelled = 0
 
     @combine_concurrent_calls
-    async def slow_error(n):
-        await asyncio.sleep(0.1)
-        raise RuntimeError("failed")
+    async def slow(n):
+        nonlocal started, cancelled
+        started += 1
 
-    caller = asyncio.create_task(slow_error(1))
+        try:
+            await asyncio.sleep(0.1)
+        except asyncio.CancelledError:
+            cancelled += 1
+            raise
+
+        return n
+
+    # Both callers are cancelled: the shared call is cancelled too
+    callers = [asyncio.create_task(slow(1)) for _ in range(2)]
+    await asyncio.sleep(0.01)
+
+    for caller in callers:
+        caller.cancel()
+
+    await asyncio.gather(*callers, return_exceptions=True)
+    await asyncio.sleep(0.01)
+
+    assert all(caller.cancelled() for caller in callers)
+    assert (started, cancelled) == (1, 1)
+
+    # A caller that comes right after the last one was cancelled gets a new call, not
+    # the one being cancelled
+    caller = asyncio.create_task(slow(2))
     await asyncio.sleep(0.01)
 
     caller.cancel()
+    late = asyncio.create_task(slow(2))
 
-    with pytest.raises(asyncio.CancelledError):
-        await caller
-
-    # Let the shared call fail with nobody waiting for it
-    await asyncio.sleep(0.2)
-    gc.collect()
-
-    assert "exception was never retrieved" not in caplog.text
-
-    # The failed call is gone from the cache: a new call runs again
-    with pytest.raises(RuntimeError):
-        await slow_error(1)
+    assert await late == 2
+    assert caller.cancelled()
+    assert (started, cancelled) == (3, 2)

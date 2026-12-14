@@ -172,7 +172,8 @@ def combine_concurrent_calls(
     Decorator that allows concurrent calls to expensive coroutines to share a result.
     """
 
-    tasks = {}
+    tasks: dict[tuple, asyncio.Task] = {}
+    waiters: dict[asyncio.Task, int] = {}
     signature = inspect.signature(function)
 
     @functools.wraps(function)
@@ -189,17 +190,24 @@ def combine_concurrent_calls(
             task = asyncio.create_task(function(*args, **kwargs))
             tasks[key] = task
 
-            def remove_task(done_task: asyncio.Task) -> None:
-                if tasks.get(key) is done_task:
+        waiters[task] = waiters.get(task, 0) + 1
+
+        try:
+            # The call is shared: cancelling one caller must not cancel it for the
+            # others
+            return await asyncio.shield(task)
+        finally:
+            waiters[task] -= 1
+
+            if not waiters[task]:
+                del waiters[task]
+
+                # A caller that comes after this one starts a new call
+                if tasks.get(key) is task:
                     del tasks[key]
 
-                # If every caller was cancelled, nobody is left to receive the error
-                if not done_task.cancelled():
-                    done_task.exception()
-
-            task.add_done_callback(remove_task)
-
-        # The call is shared: cancelling one caller must not cancel it for the others
-        return await asyncio.shield(task)
+                # Every caller was cancelled before the call finished: stop it
+                if not task.done():
+                    task.cancel()
 
     return replacement
