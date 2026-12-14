@@ -165,6 +165,15 @@ class CatchAllResponse:
         return True
 
 
+def _log_abandoned_call_error(task: asyncio.Task) -> None:
+    """Log the error of a combined call that was cancelled with no caller left."""
+
+    if not task.cancelled() and task.exception() is not None:
+        LOGGER.debug(
+            "Combined call failed after it was cancelled", exc_info=task.exception()
+        )
+
+
 def combine_concurrent_calls(
     function: typing.CoroutineFunction,
 ) -> typing.CoroutineFunction:
@@ -172,7 +181,8 @@ def combine_concurrent_calls(
     Decorator that allows concurrent calls to expensive coroutines to share a result.
     """
 
-    tasks = {}
+    tasks: dict[tuple, asyncio.Task] = {}
+    waiters: dict[asyncio.Task, int] = {}
     signature = inspect.signature(function)
 
     @functools.wraps(function)
@@ -183,15 +193,38 @@ def combine_concurrent_calls(
         # XXX: all args and kwargs are assumed to be hashable
         key = tuple(bound.arguments.items())
 
-        if key in tasks:
-            return await tasks[key]
+        task = tasks.get(key)
 
-        tasks[key] = asyncio.create_task(function(*args, **kwargs))
+        if task is None or task.done():
+            task = asyncio.create_task(function(*args, **kwargs))
+            tasks[key] = task
+
+        waiters[task] = waiters.get(task, 0) + 1
 
         try:
-            return await tasks[key]
+            # The call is shared: cancelling one caller must not cancel it for the
+            # others. Cancelling `asyncio.wait` leaves the task alone, and unlike
+            # `asyncio.shield` it doesn't log the task's exception as unhandled when
+            # the caller that would have received it was cancelled.
+            await asyncio.wait({task})
+            return task.result()
         finally:
-            assert tasks[key].done()
-            del tasks[key]
+            waiters[task] -= 1
+
+            if not waiters[task]:
+                del waiters[task]
+
+                # A caller that comes after this one starts a new call
+                if tasks.get(key) is task:
+                    del tasks[key]
+
+                if not task.done():
+                    # Every caller was cancelled before the call finished: stop it
+                    task.cancel()
+                    task.add_done_callback(_log_abandoned_call_error)
+                elif not task.cancelled():
+                    # A caller cancelled after the call finished never receives its
+                    # error: mark it as retrieved
+                    task.exception()
 
     return replacement
