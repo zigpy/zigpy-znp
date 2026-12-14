@@ -282,3 +282,38 @@ async def test_combine_concurrent_calls_cancelled_call_error(caplog):
 
     assert "Combined call failed after it was cancelled" in caplog.text
     assert "exception was never retrieved" not in caplog.text
+
+
+async def test_combine_concurrent_calls_caller_cancelled_after_error():
+    """A call's error is retrieved when its caller was cancelled after it failed."""
+
+    loop = asyncio.get_running_loop()
+    unhandled = []
+    old_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda loop, context: unhandled.append(context))
+
+    gate = asyncio.Event()
+
+    @combine_concurrent_calls
+    async def gated_error(n):
+        await gate.wait()
+        raise RuntimeError("failed")
+
+    try:
+        caller = asyncio.create_task(gated_error(1))
+        await asyncio.sleep(0.01)
+
+        # The call fails, and its caller is cancelled before it resumes
+        gate.set()
+        await asyncio.sleep(0)
+        caller.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+
+        await asyncio.sleep(0.01)
+        gc.collect()
+    finally:
+        loop.set_exception_handler(old_handler)
+
+    assert unhandled == []
