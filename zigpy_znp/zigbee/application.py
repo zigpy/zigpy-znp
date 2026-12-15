@@ -74,6 +74,12 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         self._bind_callbacks()
 
     async def disconnect(self):
+        # Joins still waiting for an announcement must not be handled once disconnected
+        for handle in self._join_announce_tasks.values():
+            handle.cancel()
+
+        self._join_announce_tasks.clear()
+
         if self._znp is not None:
             try:
                 await self._znp.reset(wait_for_reset=False)
@@ -512,6 +518,11 @@ class ControllerApplication(zigpy.application.ControllerApplication):
 
     def on_zdo_device_leave(self, msg: c.ZDO.LeaveInd.Callback) -> None:
         LOGGER.info("ZDO device left: %s", msg)
+
+        # A device that left before announcing itself must not be joined afterwards
+        if msg.IEEE in self._join_announce_tasks:
+            self._join_announce_tasks.pop(msg.IEEE).cancel()
+
         self.handle_leave(nwk=msg.NWK, ieee=msg.IEEE)
 
     async def on_af_message(self, msg: c.AF.IncomingMsg.Callback) -> None:
