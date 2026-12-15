@@ -332,3 +332,77 @@ async def test_on_zdo_device_join_and_announce_slow(device, make_application, mo
 
     with pytest.raises(asyncio.CancelledError):
         await app.get_device(ieee=ieee)._initialize_task
+
+
+@mock.patch("zigpy_znp.zigbee.application.DEVICE_JOIN_MAX_DELAY", new=0.1)
+@pytest.mark.parametrize("device", FORMED_DEVICES)
+async def test_on_zdo_device_join_then_leave(device, make_application, mocker):
+    app, znp_server = make_application(server_cls=device)
+    await app.startup(auto_form=False)
+
+    znp_server.reply_to(
+        c.ZDO.ExtRouteDisc.Req(partial=True),
+        responses=[c.ZDO.ExtRouteDisc.Rsp(Status=t.Status.SUCCESS)],
+    )
+
+    mocker.patch.object(app, "handle_join", wraps=app.handle_join)
+
+    nwk = 0x1234
+    ieee = t.EUI64.convert("11:22:33:44:55:66:77:88")
+
+    znp_server.send(c.ZDO.TCDevInd.Callback(SrcNwk=nwk, SrcIEEE=ieee, ParentNwk=0x0001))
+    await asyncio.sleep(0)
+
+    # The join is waiting for the device to announce itself
+    assert ieee in app._join_announce_tasks
+
+    # The device leaves before the join delay elapses, without announcing itself
+    znp_server.send(
+        c.ZDO.LeaveInd.Callback(
+            NWK=nwk,
+            IEEE=ieee,
+            Request=t.Bool.false,
+            Remove=t.Bool.false,
+            Rejoin=t.Bool.false,
+        )
+    )
+
+    await asyncio.sleep(0.3)
+
+    # The pending join is dropped: a device that left is not added
+    assert app.handle_join.call_count == 0
+    assert ieee not in app.devices
+    assert not app._join_announce_tasks
+
+    await app.shutdown()
+
+
+@mock.patch("zigpy_znp.zigbee.application.DEVICE_JOIN_MAX_DELAY", new=0.1)
+@pytest.mark.parametrize("device", FORMED_DEVICES)
+async def test_on_zdo_device_join_then_shutdown(device, make_application, mocker):
+    app, znp_server = make_application(server_cls=device)
+    await app.startup(auto_form=False)
+
+    znp_server.reply_to(
+        c.ZDO.ExtRouteDisc.Req(partial=True),
+        responses=[c.ZDO.ExtRouteDisc.Rsp(Status=t.Status.SUCCESS)],
+    )
+
+    mocker.patch.object(app, "handle_join", wraps=app.handle_join)
+
+    nwk = 0x1234
+    ieee = t.EUI64.convert("11:22:33:44:55:66:77:88")
+
+    znp_server.send(c.ZDO.TCDevInd.Callback(SrcNwk=nwk, SrcIEEE=ieee, ParentNwk=0x0001))
+    await asyncio.sleep(0)
+
+    # The join is waiting for the device to announce itself
+    assert ieee in app._join_announce_tasks
+
+    await app.shutdown()
+    await asyncio.sleep(0.3)
+
+    # No join is handled once the application has shut down
+    assert app.handle_join.call_count == 0
+    assert ieee not in app.devices
+    assert not app._join_announce_tasks
