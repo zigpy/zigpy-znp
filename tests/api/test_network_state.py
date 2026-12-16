@@ -11,6 +11,7 @@ from zigpy_znp.types.nvids import ExNvIds, OsalNvIds
 from ..conftest import (
     ALL_DEVICES,
     FORMED_DEVICES,
+    FORMED_ZSTACK3_DEVICES,
     BaseZStack1CC2531,
     FormedLaunchpadCC26X2R1,
     FormedZStack3CC2531,
@@ -150,3 +151,32 @@ async def test_formation_failure_on_corrupted_nvram(device, make_connected_znp):
         )
 
     await write_reset_rsp
+
+
+@pytest.mark.parametrize("device", FORMED_ZSTACK3_DEVICES)
+async def test_load_devices_binding_user_bit(device, make_connected_znp):
+    """Address manager entries are a bitmap of users: a device that is also the
+    destination of one of the coordinator's bindings still has to be read out."""
+
+    from zigpy_znp.znp import security
+
+    znp, _ = await make_connected_znp(server_cls=device)
+    await znp.load_network_info(load_devices=True)
+    expected = znp.network_info
+
+    entries = await security.read_addr_manager_entries(znp)
+    with_binding = []
+
+    for entry in entries:
+        if entry.type & (t.AddrMgrUserType.Assoc | t.AddrMgrUserType.Security):
+            entry = entry.replace(type=entry.type | t.AddrMgrUserType.Binding)
+
+        with_binding.append(entry)
+
+    assert with_binding != entries
+    await security.write_addr_manager_entries(znp, with_binding)
+
+    await znp.load_network_info(load_devices=True)
+    assert znp.network_info == expected
+
+    await znp.disconnect()
