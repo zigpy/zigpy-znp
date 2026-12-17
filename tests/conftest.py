@@ -439,6 +439,7 @@ class BaseZStackDevice(BaseServerZNP):
 
         self.device_state = t.DeviceState.InitializedNotStarted
         self.zdo_callbacks = set()
+        self.aps_groups = {}
 
         # Handle the decorators
         for name in dir(self):
@@ -934,6 +935,34 @@ class BaseZStackDevice(BaseServerZNP):
     @reply_to(c.UTIL.AssocFindDevice.Req(Index=0))
     def assoc_find_dev_responder(self, req):
         return req.Rsp(Device=t.Bytes(b"\xff" * (36 if self.align_structs else 28)))
+
+    # APS group table keyed by (endpoint, group), modeled on `MT_ZdoExt*Group`
+    @reply_to(c.ZDO.ExtFindGroup.Req(partial=True))
+    def on_zdo_ext_find_group(self, req):
+        name = self.aps_groups.get((req.Endpoint, req.GroupId))
+
+        if name is None:
+            return req.Rsp(Group=t.Bytes(bytes([t.Status.FAILURE]) + bytes(18)))
+
+        info = req.GroupId.serialize() + name.serialize()
+        return req.Rsp(
+            Group=t.Bytes(bytes([t.Status.SUCCESS]) + info.ljust(18, b"\x00"))
+        )
+
+    @reply_to(c.ZDO.ExtAddGroup.Req(partial=True))
+    def on_zdo_ext_add_group(self, req):
+        if (req.Endpoint, req.GroupId) in self.aps_groups:
+            return req.Rsp(Status=t.Status.APS_DUPLICATE_ENTRY)
+
+        self.aps_groups[req.Endpoint, req.GroupId] = req.GroupName
+        return req.Rsp(Status=t.Status.SUCCESS)
+
+    @reply_to(c.ZDO.ExtRemoveGroup.Req(partial=True))
+    def on_zdo_ext_remove_group(self, req):
+        if self.aps_groups.pop((req.Endpoint, req.GroupId), None) is None:
+            return req.Rsp(Status=t.Status.FAILURE)
+
+        return req.Rsp(Status=t.Status.SUCCESS)
 
 
 class BaseZStack1CC2531(BaseZStackDevice):
