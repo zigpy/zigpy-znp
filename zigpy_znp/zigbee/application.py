@@ -101,6 +101,42 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             RspStatus=t.Status.SUCCESS,
         )
 
+    async def _subscribe_to_multicast_group(
+        self, group_id: zigpy.types.Group, endpoint_id: int
+    ) -> None:
+        # The APS group table persists in NVRAM and adding a duplicate entry fails
+        rsp = await self._znp.request(
+            c.ZDO.ExtFindGroup.Req(Endpoint=endpoint_id, GroupId=group_id)
+        )
+
+        if rsp.Group[:1] == bytes([t.Status.SUCCESS]):
+            return
+
+        rsp = await self._znp.request(
+            c.ZDO.ExtAddGroup.Req(
+                Endpoint=endpoint_id,
+                GroupId=group_id,
+                GroupName=t.CharacterString(""),
+            )
+        )
+
+        # Raising here would abort radio startup, e.g. when the group table is full
+        if rsp.Status != t.Status.SUCCESS:
+            LOGGER.error(
+                "Failed to add endpoint %s to group %s: %s",
+                endpoint_id,
+                group_id,
+                rsp.Status,
+            )
+
+    async def _unsubscribe_from_multicast_group(
+        self, group_id: zigpy.types.Group, endpoint_id: int
+    ) -> None:
+        # Not being a member is not an error
+        await self._znp.request(
+            c.ZDO.ExtRemoveGroup.Req(Endpoint=endpoint_id, GroupId=group_id)
+        )
+
     async def load_network_info(self, *, load_devices=False) -> None:
         """
         Loads network information from NVRAM.
