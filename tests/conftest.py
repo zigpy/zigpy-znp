@@ -440,6 +440,7 @@ class BaseZStackDevice(BaseServerZNP):
         self.device_state = t.DeviceState.InitializedNotStarted
         self.zdo_callbacks = set()
         self.aps_groups = {}
+        self.aps_groups_max = None
 
         # Handle the decorators
         for name in dir(self):
@@ -953,6 +954,11 @@ class BaseZStackDevice(BaseServerZNP):
     def on_zdo_ext_add_group(self, req):
         if (req.Endpoint, req.GroupId) in self.aps_groups:
             return req.Rsp(Status=t.Status.APS_DUPLICATE_ENTRY)
+
+        if self.aps_groups_max is not None and len(self.aps_groups) >= (
+            self.aps_groups_max
+        ):
+            return req.Rsp(Status=t.Status.APS_TABLE_FULL)
 
         self.aps_groups[req.Endpoint, req.GroupId] = req.GroupName
         return req.Rsp(Status=t.Status.SUCCESS)

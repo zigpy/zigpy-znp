@@ -112,14 +112,22 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         if rsp.Group[:1] == bytes([t.Status.SUCCESS]):
             return
 
-        await self._znp.request(
+        rsp = await self._znp.request(
             c.ZDO.ExtAddGroup.Req(
                 Endpoint=endpoint_id,
                 GroupId=group_id,
                 GroupName=t.CharacterString(""),
-            ),
-            RspStatus=t.Status.SUCCESS,
+            )
         )
+
+        # Raising here would abort radio startup, e.g. when the group table is full
+        if rsp.Status != t.Status.SUCCESS:
+            LOGGER.error(
+                "Failed to add endpoint %s to group %s: %s",
+                endpoint_id,
+                group_id,
+                rsp.Status,
+            )
 
     async def _unsubscribe_from_multicast_group(
         self, group_id: zigpy.types.Group, endpoint_id: int
