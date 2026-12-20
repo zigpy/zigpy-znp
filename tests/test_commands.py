@@ -559,3 +559,49 @@ def test_neighbors_missing_payload():
         Src=0x821F,
         Status=t.ZDOStatus.NOT_SUPPORTED,
     )
+
+
+def test_node_desc_rsp_r23_tlvs():
+    # Zigbee R23 appends TLVs to Node_Desc_rsp (Selected Key Negotiation Method and
+    # Fragmentation Parameters) and Z-Stack forwards the ZDO payload verbatim
+    node_desc = bytes.fromhex("2240803412604d06002e4d0600")
+    tlvs = bytes.fromhex("000900000807060504030201") + bytes.fromhex("47043412014d06")
+
+    frame = frames.GeneralFrame(
+        header=c.ZDO.NodeDescRsp.Callback.header,
+        data=b"\x34\x12" + b"\x00" + b"\x34\x12" + node_desc + tlvs,
+    )
+
+    rsp = c.ZDO.NodeDescRsp.Callback.from_frame(frame)
+
+    assert rsp.Src == 0x1234
+    assert rsp.Status == t.ZDOStatus.SUCCESS
+    assert rsp.NWK == 0x1234
+    assert rsp.NodeDescriptor.serialize() == node_desc
+    assert rsp.NodeDescriptor.manufacturer_code == 0x1234
+    assert rsp.NodeDescriptor.server_mask == 0x2E00
+    assert rsp.TLVs == tlvs
+    assert rsp.to_frame() == frame
+    assert c.ZDO.NodeDescRsp.Callback.from_frame(rsp.to_frame()) == rsp
+
+    # Pre-R23 responses are parsed exactly as before, without TLVs
+    old_rsp = c.ZDO.NodeDescRsp.Callback(
+        Src=0x1234,
+        Status=t.ZDOStatus.SUCCESS,
+        NWK=0x1234,
+        NodeDescriptor=c.zdo.NullableNodeDescriptor.deserialize(node_desc)[0],
+    )
+    assert old_rsp.to_frame().data == b"\x34\x12\x00\x34\x12" + node_desc
+    assert c.ZDO.NodeDescRsp.Callback.from_frame(old_rsp.to_frame()) == old_rsp
+    assert c.ZDO.NodeDescRsp.Callback.from_frame(old_rsp.to_frame()).TLVs is None
+
+    # As are failure responses without a descriptor
+    failure = c.ZDO.NodeDescRsp.Callback.from_frame(
+        frames.GeneralFrame(
+            header=c.ZDO.NodeDescRsp.Callback.header,
+            data=b"\x34\x12" + b"\x81" + b"\x34\x12",
+        )
+    )
+    assert failure.Status == t.ZDOStatus.DEVICE_NOT_FOUND
+    assert failure.NodeDescriptor is None
+    assert failure.TLVs is None
