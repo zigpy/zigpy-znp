@@ -998,8 +998,9 @@ class ZDO(t.CommandsBase, subsystem=t.Subsystem.ZDO):
                 "Node descriptor",
                 optional=True,
             ),
-            # Zigbee R23 devices always append TLVs (Selected Key Negotiation Method,
-            # Fragmentation Parameters), which Z-Stack forwards as-is
+            # Zigbee R23 devices append TLVs (the Fragmentation Parameters Global TLV
+            # always, the Selected Key Negotiation Method TLV optionally), which
+            # Z-Stack forwards as-is
             t.Param("TLVs", TLVList, "R23 TLVs", optional=True),
         ),
     )
