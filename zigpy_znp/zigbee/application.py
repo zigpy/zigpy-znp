@@ -359,6 +359,10 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         )
 
         self._znp.callback_for_response(
+            c.AF.IncomingMsgExt.Callback(partial=True), self.on_af_message_ext
+        )
+
+        self._znp.callback_for_response(
             c.ZDO.TCDevInd.Callback.Callback(partial=True),
             self.on_zdo_tc_device_join,
         )
@@ -564,6 +568,79 @@ class ControllerApplication(zigpy.application.ControllerApplication):
                 rssi=None,
             )
         )
+
+    async def on_af_message_ext(self, msg: c.AF.IncomingMsgExt.Callback) -> None:
+        """
+        Handler for messages whose data does not fit into an MT frame. Z-Stack sends
+        them as `AF.IncomingMsgExt` without the data, which has to be retrieved.
+        """
+
+        if msg.Data.retrieve_length is None:
+            # Inter-PAN messages and messages from a 64-bit source address
+            LOGGER.debug("Ignoring %s", msg)
+            return
+
+        if msg.SrcAddrModeAddress.mode != t.AddrMode.NWK:
+            LOGGER.debug("Ignoring a message with a non-NWK source: %s", msg)
+            return
+
+        try:
+            data = await self._retrieve_af_data(
+                timestamp=msg.TimeStamp, length=msg.Data.retrieve_length
+            )
+        except Exception:
+            LOGGER.warning("Failed to retrieve the data of %s", msg, exc_info=True)
+            return
+
+        await self.on_af_message(
+            c.AF.IncomingMsg.Callback(
+                GroupId=msg.GroupId,
+                ClusterId=msg.ClusterId,
+                SrcAddr=msg.SrcAddrModeAddress.address,
+                SrcEndpoint=msg.SrcEndpoint,
+                DstEndpoint=msg.DstEndpoint,
+                WasBroadcast=msg.WasBroadcast,
+                LQI=msg.LQI,
+                SecurityUse=t.Bool(bool(msg.SecurityUse)),
+                TimeStamp=msg.TimeStamp,
+                TSN=msg.TSN,
+                # `LongBytes` is a `ShortBytes`, so data over 255 bytes is accepted
+                Data=t.LongBytes(data),
+                MacSrcAddr=msg.MacSrcAddr,
+                MsgResultRadius=msg.MsgResultRadius,
+            )
+        )
+
+    async def _retrieve_af_data(self, *, timestamp: int, length: int) -> bytes:
+        """
+        Reads the data of an incoming message that Z-Stack holds.
+        """
+
+        # Z-Stack frees the message on its own after about 15 seconds. It is not freed
+        # here: a zero-length `AF.DataRetrieve` corrupts Z-Stack's list of held
+        # messages when a newer one is queued (`MT_AfDataRetrieve` in mt_af.c).
+
+        # The response carries a status and a length byte in at most 250 bytes
+        chunk_size = 240
+        data = b""
+
+        for index in range(0, length, chunk_size):
+            chunk_length = min(chunk_size, length - index)
+            rsp = await self._znp.request(
+                c.AF.DataRetrieve.Req(
+                    TimeStamp=timestamp, Index=index, Length=chunk_length
+                ),
+                RspStatus=t.Status.SUCCESS,
+            )
+
+            if len(rsp.Data) != chunk_length:
+                raise InvalidCommandResponse(
+                    f"Expected {chunk_length} bytes, got {len(rsp.Data)}", rsp
+                )
+
+            data += rsp.Data
+
+        return data
 
     ####################
     # Internal methods #

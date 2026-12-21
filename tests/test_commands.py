@@ -559,3 +559,21 @@ def test_neighbors_missing_payload():
         Src=0x821F,
         Status=t.ZDOStatus.NOT_SUPPORTED,
     )
+
+
+def test_incoming_msg_ext_data():
+    # The data is included
+    data, rest = c.af.IncomingMsgExtData.deserialize(b"\x03\x00abc\x34\x12\x02")
+    assert data == b"abc"
+    assert data.retrieve_length is None
+    assert repr(data) == repr(t.LongBytes(b"abc"))
+    assert data.serialize() == b"\x03\x00abc"
+    assert rest == b"\x34\x12\x02"
+
+    # Z-Stack holds the data and sends only its length
+    data, rest = c.af.IncomingMsgExtData.deserialize(b"\x2c\x01\x34\x12\x02")
+    assert data == b""
+    assert data.retrieve_length == 300
+    assert repr(data) == "<300 bytes held by Z-Stack>"
+    assert data.serialize() == b"\x2c\x01"
+    assert rest == b"\x34\x12\x02"

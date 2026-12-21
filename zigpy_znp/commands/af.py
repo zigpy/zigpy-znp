@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import zigpy_znp.types as t
 
 
@@ -23,6 +25,42 @@ class LatencyReq(t.enum8):
     NoLatencyReqs = 0x00
     FastBeacons = 0x01
     SlowBeacons = 0x02
+
+
+class IncomingMsgExtData(t.LongBytes):
+    """
+    Data of an `AF.IncomingMsgExt`. When the data does not fit into an MT frame,
+    Z-Stack sends only its length and keeps the data for `AF.DataRetrieve`.
+    """
+
+    # Length of the data held by Z-Stack, `None` when the data is included
+    retrieve_length: int | None = None
+
+    def __repr__(self) -> str:
+        if self.retrieve_length is not None:
+            return f"<{self.retrieve_length} bytes held by Z-Stack>"
+
+        return super().__repr__()
+
+    __str__ = __repr__
+
+    def serialize(self) -> t.Bytes:
+        if self.retrieve_length is not None:
+            return t.uint16_t(self.retrieve_length).serialize()
+
+        return super().serialize()
+
+    @classmethod
+    def deserialize(cls, data: bytes) -> tuple[IncomingMsgExtData, bytes]:
+        length, rest = t.uint16_t.deserialize(data)
+
+        if length <= len(rest):
+            return super().deserialize(data)
+
+        instance = cls(b"")
+        instance.retrieve_length = length
+
+        return instance, rest
 
 
 class AF(t.CommandsBase, subsystem=t.Subsystem.AF):
@@ -316,7 +354,7 @@ class AF(t.CommandsBase, subsystem=t.Subsystem.AF):
             t.Param("SecurityUse", t.uint8_t, "Is security in use or not"),
             t.Param("TimeStamp", t.uint32_t, "The timestamp of the message"),
             t.Param("TSN", t.uint8_t, "Transaction Sequence Number"),
-            t.Param("Data", t.LongBytes, "Data"),
+            t.Param("Data", IncomingMsgExtData, "Data"),
             # https://e2e.ti.com/support/wireless-connectivity/zigbee-and-thread/f/158/t/455787
             t.Param("MacSrcAddr", t.NWK, "UNDOCUMENTED: MAC Source address"),
             t.Param(
