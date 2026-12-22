@@ -32,7 +32,10 @@ def EnumValue(enum, transformer=str):
         if isinstance(v, enum):
             return v
 
-        return enum[transformer(v)]
+        try:
+            return enum[transformer(v)]
+        except KeyError as exc:
+            raise vol.Invalid(f"invalid {enum.__name__} value: {v!r}") from exc
 
     return validator
 
