@@ -6,8 +6,14 @@ import zigpy_znp.commands as c
 from zigpy_znp.tools.flash_read import main as flash_read
 from zigpy_znp.tools.flash_write import get_firmware_crcs, main as flash_write
 import zigpy_znp.types as t
+from zigpy_znp.types.nvids import ExNvIds, OsalNvIds
 
-from ..conftest import BaseServerZNP, CoroutineMock
+from ..conftest import (
+    BaseServerZNP,
+    CoroutineMock,
+    FormedZStack1CC2531,
+    FormedZStack3CC2531,
+)
 
 random.seed(12345)
 FAKE_IMAGE_SIZE = 2**10
@@ -20,13 +26,7 @@ FAKE_FLASH[c.ubl.IMAGE_CRC_OFFSET : c.ubl.IMAGE_CRC_OFFSET + 2] = get_firmware_c
 random.seed()
 
 
-@pytest.mark.parametrize("reset", [False, True])
-async def test_flash_backup_write(reset, make_znp_server, mocker, tmp_path):
-    znp_server = make_znp_server(server_cls=BaseServerZNP)
-
-    # It takes too long otherwise
-    mocker.patch("zigpy_znp.commands.ubl.IMAGE_SIZE", FAKE_IMAGE_SIZE)
-
+def add_bootloader_handlers(znp_server) -> bytearray:
     WRITABLE_FLASH = bytearray(len(FAKE_FLASH))
 
     znp_server.reply_to(
@@ -80,6 +80,19 @@ async def test_flash_backup_write(reset, make_znp_server, mocker, tmp_path):
         responses=[c.UBL.EnableRsp.Callback(Status=c.ubl.BootloaderStatus.SUCCESS)],
     )
 
+    return WRITABLE_FLASH
+
+
+@pytest.mark.parametrize("reset", [False, True])
+async def test_flash_backup_write(reset, make_znp_server, mocker, tmp_path):
+    # The firmware must respond once `--reset` leaves the bootloader
+    znp_server = make_znp_server(server_cls=FormedZStack3CC2531)
+
+    # It takes too long otherwise
+    mocker.patch("zigpy_znp.commands.ubl.IMAGE_SIZE", FAKE_IMAGE_SIZE)
+
+    add_bootloader_handlers(znp_server)
+
     # First we write the flash
     firmware_file = tmp_path / "firmware.bin"
     firmware_file.write_bytes(FAKE_FLASH)
@@ -108,6 +121,33 @@ async def test_flash_backup_write(reset, make_znp_server, mocker, tmp_path):
 
     # They should be identical
     assert backup_file.read_bytes() == FAKE_FLASH
+
+
+@pytest.mark.parametrize("device", [FormedZStack1CC2531, FormedZStack3CC2531])
+async def test_flash_write_reset_nvram(device, make_znp_server, mocker, tmp_path):
+    znp_server = make_znp_server(server_cls=device)
+
+    # It takes too long otherwise
+    mocker.patch("zigpy_znp.commands.ubl.IMAGE_SIZE", FAKE_IMAGE_SIZE)
+    add_bootloader_handlers(znp_server)
+
+    # Prevent the 5 second delay from causing the unit test to fail
+    mocker.patch("zigpy_znp.tools.flash_write.asyncio.sleep", new=CoroutineMock())
+
+    firmware_file = tmp_path / "firmware.bin"
+    firmware_file.write_bytes(FAKE_FLASH)
+
+    await flash_write([znp_server._port_path, "-i", str(firmware_file), "--reset"])
+
+    # Nothing exists but the synthetic POLL_RATE_OLD16 and EXTADDR, which the final
+    # reset recreates
+    assert [item_id for item_id, items in znp_server._nvram.items() if items] == [
+        ExNvIds.LEGACY
+    ]
+    assert set(znp_server._nvram[ExNvIds.LEGACY]) == {
+        OsalNvIds.POLL_RATE_OLD16,
+        OsalNvIds.EXTADDR,
+    }
 
 
 async def test_flash_write_bad_crc(make_znp_server, tmp_path, mocker):

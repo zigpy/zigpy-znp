@@ -130,6 +130,12 @@ async def write_firmware(znp: ZNP, firmware: bytes, reset_nvram: bool):
     if reset_nvram:
         LOGGER.info("Success! Waiting for a few seconds to leave the bootloader...")
         await asyncio.sleep(5)
+
+        # The bootloader connection skipped the port test and Z-Stack version
+        # detection, which resetting NVRAM needs: reconnect to the new firmware
+        await znp.disconnect()
+        await znp.connect()
+
         await nvram_reset(znp)
     else:
         LOGGER.info("Unplug your adapter to leave bootloader mode!")
