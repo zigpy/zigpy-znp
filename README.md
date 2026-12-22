@@ -68,10 +68,10 @@ zha:
       skip_bootloader: True
 
       # Timeout for synchronous requests' responses
-      sreq_timeout: 15
+      sync_request_timeout: 15
 
       # Timeout for asynchronous requests' callback responses
-      arsp_timeout: 30
+      async_response_timeout: 30
 
       # Delay between auto-reconnect attempts in case the device gets disconnected
       auto_reconnect_retry_delay: 5
