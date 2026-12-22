@@ -32,6 +32,18 @@ def test_led_mode_invalid(led_mode):
         )
 
     assert exc_info.value.path == [conf.CONF_ZNP_CONFIG, conf.CONF_LED_MODE]
+    assert f"invalid LEDMode value: {led_mode!r}" in str(exc_info.value)
+
+
+def test_led_mode_none():
+    config = conf.CONFIG_SCHEMA(
+        {
+            conf.CONF_DEVICE: {conf.CONF_DEVICE_PATH: "/dev/null"},
+            conf.CONF_ZNP_CONFIG: {conf.CONF_LED_MODE: None},
+        }
+    )
+
+    assert config[conf.CONF_ZNP_CONFIG][conf.CONF_LED_MODE] is None
 
 
 def test_pin_states_same_lengths():

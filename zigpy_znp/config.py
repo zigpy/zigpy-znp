@@ -105,8 +105,9 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
                     ): VolPositiveNumber,
                     vol.Optional(CONF_SKIP_BOOTLOADER, default=True): cv_boolean,
                     vol.Optional(CONF_PREFER_ENDPOINT_1, default=True): cv_boolean,
+                    # `vol.Any` reports the error of its first validator
                     vol.Optional(CONF_LED_MODE, default=LEDMode.OFF): vol.Any(
-                        None, EnumValue(LEDMode, transformer=bool_to_upper_str)
+                        EnumValue(LEDMode, transformer=bool_to_upper_str), None
                     ),
                     vol.Optional(CONF_MAX_CONCURRENT_REQUESTS, default=None): (
                         cv_deprecated(
