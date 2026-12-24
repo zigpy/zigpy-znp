@@ -107,3 +107,17 @@ async def test_addrmgr_rewrite_fix(device, make_connected_znp):
 
     # But nothing will change
     assert nvram[OsalNvIds.ADDRMGR] == old_addrmgr2
+
+
+@pytest.mark.parametrize("device", FORMED_DEVICES)
+async def test_migration_on_startup(device, make_application):
+    app, znp_server = make_application(server_cls=device)
+
+    # A network formed by older versions of zigpy-znp has no migration ID
+    nvram = znp_server._nvram[ExNvIds.LEGACY]
+    nvram.pop(OsalNvIds.ZIGPY_ZNP_MIGRATION_ID, None)
+
+    await app.startup(auto_form=False)
+    assert nvram[OsalNvIds.ZIGPY_ZNP_MIGRATION_ID] == b"\x01"
+
+    await app.shutdown()
