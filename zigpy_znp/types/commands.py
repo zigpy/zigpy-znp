@@ -482,12 +482,8 @@ class CommandBase:
         params = tuple(self._bound_params.items())
         return hash((type(self), self.header, self.schema, params))
 
-    def __getattribute__(self, key):
-        try:
-            return object.__getattribute__(self, key)
-        except AttributeError:
-            pass
-
+    def __getattr__(self, key):
+        # Only called once normal attribute lookup has failed
         try:
             param, value = object.__getattribute__(self, "_bound_params")[key]
             return value
