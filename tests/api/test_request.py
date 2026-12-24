@@ -344,3 +344,18 @@ async def test_send_failure_when_disconnected(connected_znp):
         await znp.request(c.SYS.Ping.Req())
 
     assert "Coordinator is disconnected" in str(e.value)
+
+
+async def test_request_priority(connected_znp):
+    znp, _ = connected_znp
+
+    def priority(req):
+        return znp.get_request_priority(req(partial=True))
+
+    assert (
+        priority(c.SYS.ResetReq.Req)
+        > priority(c.SYS.Ping.Req)
+        > priority(c.SYS.Version.Req)
+        > priority(c.AF.DataRequestExt.Req)
+        == priority(c.AF.DataRequestSrcRtg.Req)
+    )

@@ -958,3 +958,88 @@ async def test_send_packet_failure_disconnected(device, make_application, mocker
     assert "Coordinator is disconnected" in str(excinfo.value)
 
     await app.shutdown()
+
+
+@pytest.mark.parametrize(
+    "tx_options, expected_options",
+    [
+        (zigpy_t.TransmitOptions.NONE, c.af.TransmitOptions.NONE),
+        (zigpy_t.TransmitOptions.ACK, c.af.TransmitOptions.ACK_REQUEST),
+        (
+            zigpy_t.TransmitOptions.ACK | zigpy_t.TransmitOptions.APS_Encryption,
+            (c.af.TransmitOptions.ACK_REQUEST | c.af.TransmitOptions.ENABLE_SECURITY),
+        ),
+    ],
+)
+async def test_send_packet_options(tx_options, expected_options, make_application):
+    app, znp_server = make_application(server_cls=FormedLaunchpadCC26X2R1)
+    await app.startup(auto_form=False)
+
+    data_req = znp_server.reply_once_to(
+        request=c.AF.DataRequestExt.Req(partial=True, DstEndpoint=1),
+        responses=[
+            c.AF.DataRequestExt.Rsp(Status=t.Status.SUCCESS),
+            c.AF.DataConfirm.Callback(Status=t.Status.SUCCESS, Endpoint=1, TSN=0xDE),
+        ],
+    )
+
+    await app.send_packet(
+        zigpy_t.ZigbeePacket(
+            src=zigpy_t.AddrModeAddress(addr_mode=zigpy_t.AddrMode.NWK, address=0x0000),
+            src_ep=1,
+            dst=zigpy_t.AddrModeAddress(addr_mode=zigpy_t.AddrMode.NWK, address=0xEEFF),
+            dst_ep=1,
+            tsn=0xDE,
+            profile_id=0x0104,
+            cluster_id=0x0006,
+            data=zigpy_t.SerializableBytes(b"test data"),
+            tx_options=tx_options,
+        )
+    )
+
+    # Z-Stack must never discover routes by itself, zigpy-znp does it when necessary
+    assert (await data_req).Options == (
+        c.af.TransmitOptions.SUPPRESS_ROUTE_DISC_NETWORK | expected_options
+    )
+
+    await app.shutdown()
+
+
+@pytest.mark.parametrize("extended_timeout", [False, True])
+async def test_send_packet_extended_timeout(extended_timeout, make_application, mocker):
+    app, znp_server = make_application(server_cls=FormedLaunchpadCC26X2R1)
+    await app.startup(auto_form=False)
+
+    mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.01)
+
+    async def delayed_confirm(req):
+        yield c.AF.DataRequestExt.Rsp(Status=t.Status.SUCCESS)
+        await asyncio.sleep(0.05)
+        yield c.AF.DataConfirm.Callback(
+            Status=t.Status.SUCCESS, Endpoint=1, TSN=req.TSN
+        )
+
+    znp_server.reply_once_to(
+        request=c.AF.DataRequestExt.Req(partial=True, DstEndpoint=1),
+        responses=[delayed_confirm],
+    )
+
+    packet = zigpy_t.ZigbeePacket(
+        src=zigpy_t.AddrModeAddress(addr_mode=zigpy_t.AddrMode.NWK, address=0x0000),
+        src_ep=1,
+        dst=zigpy_t.AddrModeAddress(addr_mode=zigpy_t.AddrMode.NWK, address=0xEEFF),
+        dst_ep=1,
+        tsn=0xDE,
+        profile_id=0x0104,
+        cluster_id=0x0006,
+        data=zigpy_t.SerializableBytes(b"test data"),
+        extended_timeout=extended_timeout,
+    )
+
+    if extended_timeout:
+        await app.send_packet(packet)
+    else:
+        with pytest.raises(asyncio.TimeoutError):
+            await app.send_packet(packet)
+
+    await app.shutdown()
