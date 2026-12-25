@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections import Counter, defaultdict
+from collections import defaultdict
 import contextlib
 import dataclasses
 import importlib.metadata
-import itertools
 import logging
 import os
 import time
@@ -823,18 +822,6 @@ class ZNP:
                     log.TRACE, "Cleaning up empty listener list for header %s", header
                 )
                 del self._listeners[header]
-
-        counts = Counter()
-
-        for listener in itertools.chain.from_iterable(self._listeners.values()):
-            counts[type(listener)] += 1
-
-        LOGGER.log(
-            log.TRACE,
-            "There are %d callbacks and %d one-shot listeners remaining",
-            counts[CallbackResponseListener],
-            counts[OneShotResponseListener],
-        )
 
     def frame_received(self, frame: GeneralFrame) -> bool | None:
         """
