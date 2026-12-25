@@ -1122,12 +1122,12 @@ class BaseZStack3Device(BaseZStackDevice):
                 self.update_device_state(t.DeviceState.StartedAsCoordinator),
                 c.AppConfig.BDBCommissioningNotification.Callback(
                     Status=c.app_config.BDBCommissioningStatus.NetworkRestored,
-                    Mode=c.app_config.BDBCommissioningMode.NONE,
+                    Mode=c.app_config.BDBCommissioningProcedure.Initialization,
                     RemainingModes=c.app_config.BDBCommissioningMode.NwkFormation,
                 ),
                 c.AppConfig.BDBCommissioningNotification.Callback(
                     Status=c.app_config.BDBCommissioningStatus.Success,
-                    Mode=c.app_config.BDBCommissioningMode.NwkFormation,
+                    Mode=c.app_config.BDBCommissioningProcedure.NwkFormation,
                     RemainingModes=c.app_config.BDBCommissioningMode.NONE,
                 ),
             ]
@@ -1139,7 +1139,7 @@ class BaseZStack3Device(BaseZStackDevice):
                 self.update_device_state(t.DeviceState.StartingAsCoordinator),
                 c.AppConfig.BDBCommissioningNotification.Callback(
                     Status=c.app_config.BDBCommissioningStatus.InProgress,
-                    Mode=c.app_config.BDBCommissioningMode.NwkSteering,
+                    Mode=c.app_config.BDBCommissioningProcedure.NwkFormation,
                     RemainingModes=c.app_config.BDBCommissioningMode.NwkFormation,
                 ),
                 self.update_device_state(t.DeviceState.StartingAsCoordinator),
@@ -1149,7 +1149,7 @@ class BaseZStack3Device(BaseZStackDevice):
                 self.update_device_state(t.DeviceState.StartedAsCoordinator),
                 c.AppConfig.BDBCommissioningNotification.Callback(
                     Status=c.app_config.BDBCommissioningStatus.Success,
-                    Mode=c.app_config.BDBCommissioningMode.NwkSteering,
+                    Mode=c.app_config.BDBCommissioningProcedure.NwkFormation,
                     RemainingModes=c.app_config.BDBCommissioningMode.NONE,
                 ),
                 self.create_nib,

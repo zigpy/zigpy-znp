@@ -566,7 +566,7 @@ class MAC(t.CommandsBase, subsystem=t.Subsystem.MAC):
     # send (on behalf of the next higher layer) a MAC purge confirmation
     PurgeCnf = t.CommandDef(
         t.CommandType.AREQ,
-        0x9A,
+        0x90,
         rsp_schema=(
             t.Param("Status", t.Status, "Status is either Success (0) or Failure (1)"),
             t.Param("Handle", t.uint8_t, "Handle of the message"),
