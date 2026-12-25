@@ -344,3 +344,49 @@ async def test_send_failure_when_disconnected(connected_znp):
         await znp.request(c.SYS.Ping.Req())
 
     assert "Coordinator is disconnected" in str(e.value)
+
+
+async def test_request_priority(connected_znp):
+    znp, _ = connected_znp
+
+    def priority(req):
+        return znp.get_request_priority(req(partial=True))
+
+    assert (
+        priority(c.SYS.ResetReq.Req)
+        > priority(c.SYS.Ping.Req)
+        > priority(c.SYS.Version.Req)
+        > priority(c.AF.DataRequestExt.Req)
+        == priority(c.AF.DataRequestSrcRtg.Req)
+    )
+
+
+async def test_request_priority_order(connected_znp):
+    znp, znp_server = connected_znp
+    order = []
+
+    for req, rsp in [
+        (c.UTIL.TimeAlive.Req(), c.UTIL.TimeAlive.Rsp(Seconds=1)),
+        (
+            c.UTIL.AssocRemove.Req(partial=True),
+            c.UTIL.AssocRemove.Rsp(Status=t.Status.SUCCESS),
+        ),
+        (c.SYS.Ping.Req(), c.SYS.Ping.Rsp(Capabilities=t.MTCapabilities.SYS)),
+    ]:
+        znp_server.callback_for_response(req, lambda r: order.append(type(r)))
+        znp_server.reply_to(req, responses=[rsp])
+
+    # The first request is sent immediately, the others wait for its response
+    await asyncio.gather(
+        znp.request(c.UTIL.TimeAlive.Req()),
+        znp.request(c.UTIL.TimeAlive.Req()),
+        znp.request(c.SYS.Ping.Req()),
+        znp.request(c.UTIL.AssocRemove.Req(IEEE=t.EUI64.convert("00" * 8))),
+    )
+
+    assert order == [
+        c.UTIL.TimeAlive.Req,
+        c.SYS.Ping.Req,
+        c.UTIL.TimeAlive.Req,
+        c.UTIL.AssocRemove.Req,
+    ]

@@ -353,3 +353,26 @@ async def test_child_aging_by_build(code_revision, expected, make_application):
     assert value == expected
 
     await app.shutdown()
+
+
+@pytest.mark.parametrize("device", FORMED_DEVICES)
+async def test_stack_settings(device, make_application):
+    app, znp_server = make_application(server_cls=device)
+    nvram = znp_server._nvram[ExNvIds.LEGACY]
+
+    settings = {
+        OsalNvIds.CONCENTRATOR_ENABLE: b"\x01",
+        OsalNvIds.CONCENTRATOR_DISCOVERY: b"\x78",
+        OsalNvIds.CONCENTRATOR_RC: b"\x01",
+        OsalNvIds.SRC_RTG_EXPIRY_TIME: b"\xff",
+        OsalNvIds.BCAST_DELIVERY_TIME: b"\x1e",
+        OsalNvIds.ZDO_DIRECT_CB: b"\x01",
+    }
+
+    for nvid in settings:
+        nvram[nvid] = b"\x00"
+
+    await app.startup(auto_form=False)
+    assert {nvid: bytes(nvram[nvid]) for nvid in settings} == settings
+
+    await app.shutdown()

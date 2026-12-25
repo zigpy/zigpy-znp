@@ -14,6 +14,7 @@ from ..conftest import (
     BaseZStack1CC2531,
     FormedLaunchpadCC26X2R1,
     FormedZStack3CC2531,
+    ResetLaunchpadCC26X2R1,
 )
 
 
@@ -150,3 +151,33 @@ async def test_formation_failure_on_corrupted_nvram(device, make_connected_znp):
         )
 
     await write_reset_rsp
+
+
+async def test_write_network_info_keys(make_connected_znp):
+    formed_znp, _ = await make_connected_znp(server_cls=FormedLaunchpadCC26X2R1)
+    await formed_znp.load_network_info(load_devices=True)
+    await formed_znp.disconnect()
+
+    znp, znp_server = await make_connected_znp(server_cls=ResetLaunchpadCC26X2R1)
+    await znp.write_network_info(
+        network_info=formed_znp.network_info, node_info=formed_znp.node_info
+    )
+
+    # Both network key slots contain the current key
+    key = formed_znp.network_info.network_key
+    nvram = znp_server._nvram[ExNvIds.LEGACY]
+
+    for nvid in (OsalNvIds.NWK_ACTIVE_KEY_INFO, OsalNvIds.NWK_ALTERN_KEY_INFO):
+        assert nvram[nvid] == bytes([key.seq]) + key.key.serialize()
+
+    # Link keys are restored as already verified by the device
+    entries = [
+        t.TCLKDevEntry.deserialize(value, align=True)[0]
+        for value in znp_server._nvram[ExNvIds.TCLK_TABLE].values()
+    ]
+    used = [e for e in entries if e.extAddr != t.EUI64.convert("00" * 8)]
+
+    assert used
+    assert all(e.keyAttributes == t.KeyAttributes.VERIFIED_KEY for e in used)
+
+    await znp.disconnect()
