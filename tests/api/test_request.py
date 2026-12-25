@@ -286,23 +286,39 @@ async def test_znp_unknown_frame(connected_znp, caplog):
     assert repr(frame) in caplog.text
 
 
-async def test_handling_known_bad_command_parsing(connected_znp, caplog):
+@pytest.mark.parametrize(
+    ("command_id", "data"),
+    [
+        # Power_Desc_rsp: really cluster 0xFF03, sent by a remote to the ZDO endpoint
+        (0x83, b"\xf1\xf4\x4c\x01\x03\x01\x01\x03"),
+        # Active_EP_rsp: an error without the endpoint count
+        (0x85, b"\x34\x12\x81\x34\x12"),
+        # Match_Desc_rsp: garbage instead of the endpoint list
+        (0x86, b"\x83\xf6\x00\x83\xf6\xac"),
+        # Parent_annce_rsp: garbage after the error
+        (0x9F, b"\x13\xdb\x84\x01\x21"),
+        # Not a ZDO response at all: cluster 0xFF0B
+        (0x8B, b"\xf1\xf4\x4c\x01"),
+        # Mgmt_Bind_rsp: NOT_SUPPORTED, without the table
+        (0xB3, b"\x42\xca\x84"),
+    ],
+)
+async def test_handling_broken_zdo_responses(connected_znp, caplog, command_id, data):
     znp, _ = connected_znp
 
-    bad_frame = GeneralFrame(
+    frame = GeneralFrame(
         header=t.CommandHeader(
-            id=0x9F, subsystem=t.Subsystem.ZDO, type=t.CommandType.AREQ
+            id=command_id, subsystem=t.Subsystem.ZDO, type=t.CommandType.AREQ
         ),
-        data=b"\x13\xdb\x84\x01\x21",
+        data=data,
     )
 
-    caplog.set_level(logging.WARNING)
-    znp.frame_received(bad_frame)
+    # zigpy receives the response as `ZDO.MsgCbIncoming`
+    caplog.set_level(logging.DEBUG)
+    assert znp.frame_received(frame) is False
 
-    # The frame is expected to fail to parse so will be logged as only a warning
-    assert len(caplog.records) == 1
-    assert caplog.records[0].levelname == "WARNING"
-    assert repr(bad_frame) in caplog.messages[0]
+    (record,) = [r for r in caplog.records if repr(frame) in r.getMessage()]
+    assert record.levelname == "DEBUG"
 
 
 async def test_handling_zdo_default_error_rsp(connected_znp, caplog):
