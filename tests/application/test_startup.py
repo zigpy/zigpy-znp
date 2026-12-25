@@ -361,7 +361,6 @@ async def test_stack_settings(device, make_application):
     nvram = znp_server._nvram[ExNvIds.LEGACY]
 
     settings = {
-        OsalNvIds.LOGICAL_TYPE: t.DeviceLogicalType.Coordinator.serialize(),
         OsalNvIds.CONCENTRATOR_ENABLE: b"\x01",
         OsalNvIds.CONCENTRATOR_DISCOVERY: b"\x78",
         OsalNvIds.CONCENTRATOR_RC: b"\x01",
