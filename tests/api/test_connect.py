@@ -85,7 +85,10 @@ async def test_connect_skip_bootloader_batched_rsp(make_znp_server, mocker):
     await znp.disconnect()
 
 
-async def test_connect_skip_bootloader_failure(make_znp_server):
+async def test_connect_skip_bootloader_failure(make_znp_server, mocker):
+    # Nothing ever replies, so the probe runs into its timeout
+    mocker.patch("zigpy_znp.api.CONNECT_PROBE_TIMEOUT", 0.5)
+
     znp_server = make_znp_server(server_cls=BaseServerZNP)
     znp = ZNP(config_for_port_path(znp_server.port_path))
 
