@@ -695,7 +695,7 @@ class ZNP:
             try:
                 async with asyncio.timeout(CONNECT_PROBE_TIMEOUT):
                     result = await responses.get()
-            except Exception:
+            except (Exception, asyncio.CancelledError):
                 ping_task.cancel()
                 raise
             else:
@@ -1138,6 +1138,9 @@ class ZNP:
             try:
                 async with asyncio.timeout(timeout):
                     await callback_rsp
+            except TimeoutError:
+                # Nothing awaits this task, asyncio would log the exception as an error
+                LOGGER.debug("Never received %s for %s", callback, request)
             finally:
                 self.remove_listener(listener)
 

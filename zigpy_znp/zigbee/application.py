@@ -814,28 +814,38 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             # Broadcasts and ZDO requests will not receive a confirmation
             await self._znp.request(request=request, RspStatus=t.Status.SUCCESS)
         else:
+            request_task = asyncio.create_task(
+                self._znp.request_callback_rsp(
+                    request=request,
+                    RspStatus=t.Status.SUCCESS,
+                    callback=c.AF.DataConfirm.Callback(
+                        partial=True,
+                        TSN=sequence,
+                        # XXX: can this ever not match?
+                        # Endpoint=src_ep,
+                    ),
+                    # Multicasts eventually receive a confirmation but waiting for
+                    # it is unnecessary
+                    background=(dst_addr.mode == t.AddrMode.Group),
+                )
+            )
+
+            # Nothing awaits the task once we time out or are cancelled. Retrieve its
+            # exception, so that asyncio does not log it as an error.
+            request_task.add_done_callback(
+                lambda task: None if task.cancelled() else task.exception()
+            )
+
             async with asyncio.timeout(
                 EXTENDED_DATA_CONFIRM_TIMEOUT
                 if extended_timeout
                 else DATA_CONFIRM_TIMEOUT
             ):
-                # Shield from cancellation to prevent requests that time out in higher
-                # layers from missing expected responses
-                response = await asyncio.shield(
-                    self._znp.request_callback_rsp(
-                        request=request,
-                        RspStatus=t.Status.SUCCESS,
-                        callback=c.AF.DataConfirm.Callback(
-                            partial=True,
-                            TSN=sequence,
-                            # XXX: can this ever not match?
-                            # Endpoint=src_ep,
-                        ),
-                        # Multicasts eventually receive a confirmation but waiting for
-                        # it is unnecessary
-                        background=(dst_addr.mode == t.AddrMode.Group),
-                    )
-                )
+                # The task isn't cancelled with us, to prevent requests that time out in
+                # higher layers from missing expected responses. `asyncio.shield` would
+                # log its exception as an error with some versions of Python.
+                await asyncio.wait([request_task])
+                response = request_task.result()
 
                 # Both the callback and the response can have an error status
                 if response.Status != t.Status.SUCCESS:

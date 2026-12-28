@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import logging
 
 import pytest
@@ -147,6 +148,32 @@ async def test_callback_rsp_background_timeout(connected_znp, mocker):
 
     # Command was properly handled
     assert len(znp._unhandled_command.mock_calls) == 0
+
+
+async def test_callback_rsp_background_missing(connected_znp, mocker):
+    znp, znp_server = connected_znp
+    znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 0.1
+
+    exception_handler = mocker.Mock()
+    asyncio.get_running_loop().set_exception_handler(exception_handler)
+
+    znp_server.reply_once_to(
+        c.UTIL.TimeAlive.Req(), responses=[c.UTIL.TimeAlive.Rsp(Seconds=123)]
+    )
+
+    # The callback never arrives
+    await znp.request_callback_rsp(
+        request=c.UTIL.TimeAlive.Req(),
+        callback=c.SYS.ResetInd.Callback(partial=True),
+        background=True,
+    )
+
+    await asyncio.sleep(0.2)
+    gc.collect()
+
+    # Nothing awaits the task that waits for it, its timeout is not an error
+    assert exception_handler.call_count == 0
+    assert not any(znp._listeners.values())
 
 
 async def test_callback_rsp_cleanup_concurrent(connected_znp, mocker):
