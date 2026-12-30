@@ -13,10 +13,6 @@ import zigpy.zdo.types
 import zigpy_znp.types as t
 
 
-class SecurityEntry(t.FixedList, item_type=t.uint8_t, length=5):
-    pass
-
-
 class StartupState(t.enum8):
     RestoredNetworkState = 0x00
     NewNetworkState = 0x01
@@ -705,7 +701,7 @@ class ZDO(t.CommandsBase, subsystem=t.Subsystem.ZDO):
             t.Param("CommandId", t.uint16_t, "ZDO Command ID"),
             t.Param(
                 "Data",
-                t.Bytes,
+                t.ShortBytes,
                 "Data to send",
             ),
         ),
@@ -728,11 +724,9 @@ class ZDO(t.CommandsBase, subsystem=t.Subsystem.ZDO):
     SecEntryLookupExt = t.CommandDef(
         t.CommandType.SREQ,
         0x43,
-        req_schema=(
-            t.Param("IEEE", t.EUI64, "Extended address of the device"),
-            t.Param("Entry", SecurityEntry, "Valid entry"),
-        ),
+        req_schema=(t.Param("IEEE", t.EUI64, "Extended address of the device"),),
         rsp_schema=(
+            t.Param("Status", t.Status, "Status is either Success (0) or Failure (1)"),
             t.Param("AMI", t.uint16_t, "Address manager index"),
             t.Param("KeyNVID", t.uint16_t, "Index to link key table in NV"),
             t.Param("Option", t.uint8_t, "Authentication option for device"),
@@ -794,11 +788,7 @@ class ZDO(t.CommandsBase, subsystem=t.Subsystem.ZDO):
     ExtFindAllGroupsEndpoint = t.CommandDef(
         t.CommandType.SREQ,
         0x49,
-        req_schema=(
-            t.Param("Endpoint", t.uint8_t, "Endpoint to look for"),
-            # this parameter does not make sense
-            t.Param("Groups", t.uint16_t, "List to hold group IDs"),
-        ),
+        req_schema=(t.Param("Endpoint", t.uint8_t, "Endpoint to look for"),),
         rsp_schema=(t.Param("Groups", GroupIdList, "List of Group IDs"),),
     )
 
@@ -873,12 +863,13 @@ class ZDO(t.CommandsBase, subsystem=t.Subsystem.ZDO):
         0x50,
         req_schema=(),
         rsp_schema=(
-            t.Param("Dst", t.NWK, "Short address of the destination"),
-            t.Param("PanId", t.PanId, "The PAN Id to join."),
+            t.Param("NWK", t.NWK, "Short address of the device"),
+            t.Param("State", t.DeviceState, "Current device state"),
+            t.Param("PanId", t.PanId, "PAN ID of the network"),
             t.Param("ParentNWK", t.NWK, "Short address of the parent"),
             t.Param("ExtendedPanId", t.ExtendedPanId, "64-bit extended PAN ID"),
             t.Param("ParentIEEE", t.EUI64, "IEEE address of the parent"),
-            t.Param("Channel", t.Channels, "Current Channel"),
+            t.Param("Channel", t.uint8_t, "Current channel"),
         ),
     )
 
@@ -939,12 +930,12 @@ class ZDO(t.CommandsBase, subsystem=t.Subsystem.ZDO):
             ),
             t.Param("IEEE", t.EUI64, "Extended address of the source device"),
             t.Param("NWK", t.NWK, "Short address of the source device"),
-            t.Param("NumAssoc", t.uint8_t, "Number of associated devices"),
             t.Param(
                 "Index",
                 t.uint8_t,
                 "Starting index into the list of associated devices",
             ),
+            t.Param("NumAssoc", t.uint8_t, "Number of associated devices"),
             t.Param("Devices", NWKArray, "List of the associated devices"),
         ),
     )
@@ -959,12 +950,12 @@ class ZDO(t.CommandsBase, subsystem=t.Subsystem.ZDO):
             ),
             t.Param("IEEE", t.EUI64, "Extended address of the source device"),
             t.Param("NWK", t.NWK, "Short address of the source device"),
-            t.Param("NumAssoc", t.uint8_t, "Number of associated devices"),
             t.Param(
                 "Index",
                 t.uint8_t,
                 "Starting index into the list of associated devices",
             ),
+            t.Param("NumAssoc", t.uint8_t, "Number of associated devices"),
             t.Param("Devices", NWKArray, "List of the associated devices"),
         ),
     )
@@ -1104,7 +1095,7 @@ class ZDO(t.CommandsBase, subsystem=t.Subsystem.ZDO):
             t.Param(
                 "Status", t.ZDOStatus, "Status is either Success (0) or Failure (1)"
             ),
-            t.Param("ServerMask", t.ZDOStatus, "Server mask response"),
+            t.Param("ServerMask", t.uint16_t, "Server mask response"),
         ),
     )
 

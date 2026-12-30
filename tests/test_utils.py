@@ -36,12 +36,12 @@ def test_command_deduplication_complex():
             c.AppConfig.BDBCommissioningNotification.Callback(
                 partial=True,
                 Status=c.app_config.BDBCommissioningStatus.InProgress,
-                Mode=c.app_config.BDBCommissioningMode.NwkFormation,
+                Mode=c.app_config.BDBCommissioningProcedure.NwkFormation,
             ),
             c.AppConfig.BDBCommissioningNotification.Callback(
                 partial=True,
                 Status=c.app_config.BDBCommissioningStatus.InProgress,
-                Mode=c.app_config.BDBCommissioningMode.NwkFormation,
+                Mode=c.app_config.BDBCommissioningProcedure.NwkFormation,
                 RemainingModes=c.app_config.BDBCommissioningMode.InitiatorTouchLink,
             ),
             c.AppConfig.BDBCommissioningNotification.Callback(

@@ -104,7 +104,6 @@ class SAPI(t.CommandsBase, subsystem=t.Subsystem.SAPI):
         t.CommandType.SREQ,
         0x05,
         req_schema=(
-            t.Param("Status", t.Status, "Status is either Success (0) or Failure (1)"),
             t.Param("ConfigId", t.uint8_t, "ID of the configuration property to read"),
             t.Param("Value", t.ShortBytes, "Value"),
         ),

@@ -559,3 +559,120 @@ def test_neighbors_missing_payload():
         Src=0x821F,
         Status=t.ZDOStatus.NOT_SUPPORTED,
     )
+
+
+@pytest.mark.parametrize(
+    ("command", "data", "expected"),
+    [
+        (
+            c.ZDO.ServerDiscRsp.Callback,
+            "0000 00 3412",
+            {"Status": t.ZDOStatus.SUCCESS, "ServerMask": 0x1234},
+        ),
+        (
+            c.ZDO.ExtNwkInfo.Rsp,
+            "0000 09 3412 0000 1112131415161718 0102030405060708 0f",
+            {"State": t.DeviceState.StartedAsCoordinator, "Channel": 15},
+        ),
+        (
+            c.ZDO.IEEEAddrRsp.Callback,
+            "00 0102030405060708 3412 05 02 0100 0200",
+            {"Index": 5, "NumAssoc": 2, "Devices": [0x0001, 0x0002]},
+        ),
+        (
+            c.ZDO.NwkAddrRsp.Callback,
+            "00 0102030405060708 3412 05 02 0100 0200",
+            {"Index": 5, "NumAssoc": 2, "Devices": [0x0001, 0x0002]},
+        ),
+        (
+            c.ZDO.SecEntryLookupExt.Rsp,
+            "00 0100 0200 03",
+            {"Status": t.Status.SUCCESS, "AMI": 1, "KeyNVID": 2, "Option": 3},
+        ),
+        (
+            c.MAC.CommStatusInd.Callback,
+            "00 02 3412000000000000 03 0102030405060708 cdab 05"
+            " 1112131415161718 06 01 07",
+            {
+                "SrcAddrMode": t.AddrMode.NWK,
+                "DstAddrMode": t.AddrMode.IEEE,
+                "DstIEEE": t.EUI64.convert("08:07:06:05:04:03:02:01"),
+                "DevicePanId": 0xABCD,
+                "Reason": 5,
+                "SecurityLevel": 6,
+                "KeyIdMode": 1,
+                "KeyIndex": 7,
+            },
+        ),
+        (
+            c.MAC.GetReq.Rsp,
+            "00 0102030405060708090a0b0c0d0e0f",
+            {"Status": t.Status.SUCCESS, "Value": list(range(1, 16))},
+        ),
+        (
+            c.MAC.DataCnf.Callback,
+            "00 01 04030201 0605 02 ff 6b d8",
+            {
+                "Handle": 1,
+                "TimeStamp": 0x01020304,
+                "TimeStamp2": 0x0506,
+                "Retries": 2,
+                "LQI": 255,
+                "Correlation": 107,
+                "RSSI": -40,
+            },
+        ),
+        (
+            c.MAC.BeaconNotifyInd.Callback,
+            "01 04030201 02 0000000000000000 cdab ffcf 0f 00 ff 00"
+            " 1112131415161718 06 01 07"
+            f" 01 3412{'00' * 30} 03 a1a2a3{'00' * 29}",
+            {
+                "PanId": 0xABCD,
+                "LogicalChannel": 15,
+                "KeyIndex": 7,
+                "PendingAddrSpec": 1,
+                "AddressList": [0x34, 0x12] + [0] * 30,
+                "NSDULength": 3,
+                "NSDU": [0xA1, 0xA2, 0xA3] + [0] * 29,
+            },
+        ),
+        (
+            c.MAC.DataReq.Req,
+            "02 3412000000000000 cdab 02 01 00 0f 00"
+            " 1112131415161718 06 01 07 02 a1a2 03 04",
+            {
+                "DstPanId": 0xABCD,
+                "MSDU": b"\xa1\xa2",
+                "GpOffset": 3,
+                "GpDuration": 4,
+            },
+        ),
+        (
+            c.MAC.AssociateRsp.Req,
+            "0102030405060708 3412 00 1112131415161718 06 01 07",
+            {"NWK": 0x1234, "SecurityLevel": 6, "KeyIdMode": 1, "KeyIndex": 7},
+        ),
+        (
+            c.MAC.OrphanRsp.Req,
+            "0102030405060708 3412 01 1112131415161718 06 01 07",
+            {"NWK": 0x1234, "SecurityLevel": 6, "KeyIdMode": 1, "KeyIndex": 7},
+        ),
+        (
+            c.AppConfig.BDBCommissioningNotification.Callback,
+            "01 02 04",
+            {
+                "Mode": c.app_config.BDBCommissioningProcedure.NwkFormation,
+                "RemainingModes": c.app_config.BDBCommissioningMode.NwkFormation,
+            },
+        ),
+    ],
+)
+def test_firmware_frame_layouts(command, data, expected):
+    """Parse frames laid out the way Z-Stack builds or reads them."""
+    frame = frames.GeneralFrame(command.header, t.Bytes.fromhex(data))
+    parsed = command.from_frame(frame)
+
+    # Creating the command also checks the types, equal enum values are not enough
+    assert command(partial=True, **expected).matches(parsed)
+    assert parsed.to_frame() == frame
