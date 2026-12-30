@@ -405,7 +405,6 @@ async def test_request_cancellation_shielding(device, make_application, mocker):
     # The data confirm timeout must be shorter than the ARSP timeout
     mocker.spy(app._znp, "_unhandled_command")
     mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.1)
-    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 1
 
     device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
 
@@ -451,16 +450,12 @@ async def test_request_cancellation_shielding(device, make_application, mocker):
 
 
 @pytest.mark.parametrize("device", [FormedLaunchpadCC26X2R1])
-async def test_request_recovery_route_rediscovery_zdo(device, make_application, mocker):
+async def test_request_recovery_route_rediscovery_zdo(device, make_application):
     TSN = 1
 
     app, znp_server = make_application(server_cls=device)
 
     await app.startup(auto_form=False)
-
-    # The data confirm timeout must be shorter than the ARSP timeout
-    mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.1)
-    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 1
 
     device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
 
@@ -535,16 +530,10 @@ async def test_request_recovery_route_rediscovery_zdo(device, make_application, 
 
 @pytest.mark.parametrize("device", [FormedLaunchpadCC26X2R1])
 @pytest.mark.parametrize("failure", [t.Status.NWK_NO_ROUTE, t.Status.APS_NO_ACK])
-async def test_request_recovery_route_rediscovery_af(
-    device, failure, make_application, mocker
-):
+async def test_request_recovery_route_rediscovery_af(device, failure, make_application):
     app, znp_server = make_application(server_cls=device)
 
     await app.startup(auto_form=False)
-
-    # The data confirm timeout must be shorter than the ARSP timeout
-    mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.1)
-    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 1
 
     device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
 
@@ -597,7 +586,7 @@ async def test_request_recovery_route_rediscovery_af(
 
 @pytest.mark.parametrize("device", [FormedLaunchpadCC26X2R1])
 async def test_request_recovery_route_rediscovery_then_assoc_failure(
-    device, make_application, mocker
+    device, make_application
 ):
     # A NWK_NO_ROUTE failure that consumes the first attempt, followed by a
     # first-time MAC_TRANSACTION_EXPIRED recovery on the final attempt, must surface
@@ -605,9 +594,6 @@ async def test_request_recovery_route_rediscovery_then_assoc_failure(
     app, znp_server = make_application(server_cls=device)
 
     await app.startup(auto_form=False)
-
-    mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.1)
-    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 1
 
     device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
 
@@ -688,15 +674,11 @@ async def test_request_recovery_route_rediscovery_then_assoc_failure(
 @pytest.mark.parametrize("fw_assoc_remove", [True, False])
 @pytest.mark.parametrize("final_status", [t.Status.SUCCESS, t.Status.APS_NO_ACK])
 async def test_request_recovery_assoc_remove(
-    device_cls, fw_assoc_remove, final_status, make_application, mocker
+    device_cls, fw_assoc_remove, final_status, make_application
 ):
     app, znp_server = make_application(server_cls=device_cls)
 
     await app.startup(auto_form=False)
-
-    mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.1)
-
-    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 1
 
     device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
 

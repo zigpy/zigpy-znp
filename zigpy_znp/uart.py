@@ -47,7 +47,7 @@ class ZnpMtProtocol(SerialProtocol):
     def data_received(self, data: bytes) -> None:
         """Callback when data is received."""
         super().data_received(data)
-        LOGGER.log(log.TRACE, "Received data: %s", Bytes.__repr__(data))
+        LOGGER.log(log.TRACE, "Received data: %s", Bytes(data))
 
         for frame in self._extract_frames():
             LOGGER.log(log.TRACE, "Parsed frame: %s", frame)
@@ -71,7 +71,7 @@ class ZnpMtProtocol(SerialProtocol):
         directly writing to the transport with `transport.write`.
         """
 
-        LOGGER.log(log.TRACE, "Sending data: %s", Bytes.__repr__(data))
+        LOGGER.log(log.TRACE, "Sending data: %s", Bytes(data))
         self._transport.write(data)
 
     async def set_dtr_rts(self, *, dtr: bool, rts: bool) -> None:
