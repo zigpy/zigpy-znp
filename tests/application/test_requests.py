@@ -568,7 +568,8 @@ async def test_request_recovery_route_rediscovery_zdo(device, make_application):
 
 
 @pytest.mark.parametrize("device", [FormedLaunchpadCC26X2R1])
-async def test_request_recovery_route_rediscovery_af(device, make_application):
+@pytest.mark.parametrize("failure", [t.Status.NWK_NO_ROUTE, t.Status.APS_NO_ACK])
+async def test_request_recovery_route_rediscovery_af(device, failure, make_application):
     app, znp_server = make_application(server_cls=device)
 
     await app.startup(auto_form=False)
@@ -582,7 +583,7 @@ async def test_request_recovery_route_rediscovery_af(device, make_application):
         nonlocal route_discovered
 
         return c.AF.DataConfirm.Callback(
-            Status=t.Status.SUCCESS if route_discovered else t.Status.NWK_NO_ROUTE,
+            Status=t.Status.SUCCESS if route_discovered else failure,
             Endpoint=1,
             TSN=1,
         )
@@ -616,9 +617,55 @@ async def test_request_recovery_route_rediscovery_af(device, make_application):
         dst_ep=1,
         sequence=1,
         data=b"\x00",
+        ask_for_ack=True,
     )
 
     await was_route_discovered
+    await app.shutdown()
+
+
+@pytest.mark.parametrize("device", FORMED_DEVICES)
+async def test_request_aps_no_ack_persistent(device, make_application):
+    # Older firmwares can't rediscover the route, so the request is not sent again
+    can_discover_route = device is FormedLaunchpadCC26X2R1
+
+    app, znp_server = make_application(server_cls=device)
+
+    await app.startup(auto_form=False)
+
+    device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
+
+    data_request = znp_server.reply_to(
+        c.AF.DataRequestExt.Req(partial=True),
+        responses=[
+            c.AF.DataRequestExt.Rsp(Status=t.Status.SUCCESS),
+            c.AF.DataConfirm.Callback(Status=t.Status.APS_NO_ACK, Endpoint=1, TSN=1),
+        ],
+    )
+
+    route_discovery = znp_server.reply_to(
+        c.ZDO.ExtRouteDisc.Req(
+            Dst=device.nwk, Options=c.zdo.RouteDiscoveryOptions.UNICAST, partial=True
+        ),
+        responses=[c.ZDO.ExtRouteDisc.Rsp(Status=t.Status.SUCCESS)],
+    )
+
+    with pytest.raises(DeliveryError) as exc_info:
+        await app.request(
+            device=device,
+            profile=260,
+            cluster=1,
+            src_ep=1,
+            dst_ep=1,
+            sequence=1,
+            data=b"\x00",
+            ask_for_ack=True,
+        )
+
+    assert exc_info.value.status == t.Status.APS_NO_ACK
+    assert data_request.call_count == (2 if can_discover_route else 1)
+    assert route_discovery.call_count == (1 if can_discover_route else 0)
+
     await app.shutdown()
 
 
