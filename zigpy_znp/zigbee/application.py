@@ -714,7 +714,7 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         extended_timeout: bool = False,
     ) -> None:
         """
-        Used by `request`/`mrequest`/`broadcast` to send a request.
+        Used by `send_packet` to send a request.
         Picks the correct request sending mechanism and fixes endpoint information.
         """
 
