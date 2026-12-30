@@ -342,10 +342,7 @@ async def write_addr_manager_entries(
         OsalNvIds.ADDRMGR, item_type=t.AddressManagerTable
     )
 
-    if znp.version >= 3.30:
-        new_entries = len(old_entries) * [const.EMPTY_ADDR_MGR_ENTRY_ZSTACK3]
-    else:
-        new_entries = len(old_entries) * [const.EMPTY_ADDR_MGR_ENTRY_ZSTACK1]
+    new_entries = len(old_entries) * [const.EMPTY_ADDR_MGR_ENTRY_ZSTACK1]
 
     # Purposefully throw an `IndexError` if we are trying to write too many entries
     for index, entry in enumerate(entries):

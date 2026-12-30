@@ -32,7 +32,6 @@ ZHA_ENDPOINT = 1
 ZDO_PROFILE = 0x0000
 
 # All of these are in seconds
-STARTUP_TIMEOUT = 5
 DATA_CONFIRM_TIMEOUT = 8
 EXTENDED_DATA_CONFIRM_TIMEOUT = 30
 DEVICE_JOIN_MAX_DELAY = 5
@@ -40,11 +39,6 @@ DEVICE_JOIN_MAX_DELAY = 5
 CHILD_AGING_MIN_BUILD_ID = 20230507
 
 LOGGER = logging.getLogger(__name__)
-
-
-class RetryMethod(t.bitmap8):
-    NONE = 0
-    AssocRemove = 2 << 0
 
 
 class ControllerApplication(zigpy.application.ControllerApplication):
@@ -613,10 +607,10 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         except (TimeoutError, CommandNotRecognized):
             LOGGER.info("This build of Z-Stack does not appear to support LED control")
 
-    async def _write_stack_settings(self) -> bool:
+    async def _write_stack_settings(self) -> None:
         """
-        Writes network-independent Z-Stack settings to NVRAM.
-        If no settings actually change, no reset will be performed.
+        Writes network-independent Z-Stack settings to NVRAM, if they changed. They take
+        effect after a reset.
         """
 
         # It's better to be explicit than rely on the NVRAM defaults
@@ -640,8 +634,6 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             OsalNvIds.ZDO_DIRECT_CB: t.Bool(True),
         }
 
-        any_changed = False
-
         for nvid, value in settings.items():
             try:
                 current_value = await self._znp.nvram.osal_read(
@@ -653,9 +645,6 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             # There is no point in issuing a write if the value will not change
             if current_value != value:
                 await self._znp.nvram.osal_write(nvid, value)
-                any_changed = True
-
-        return any_changed
 
     def _find_endpoint(self, dst_ep: int, profile: int, cluster: int) -> int:
         """
@@ -702,7 +691,6 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         self,
         dst_addr: t.AddrModeAddress,
         dst_ep: int,
-        src_ep: int,
         profile: int,
         cluster: int,
         sequence: int,
@@ -930,7 +918,6 @@ class ControllerApplication(zigpy.application.ControllerApplication):
                         await self._send_request_raw(
                             dst_addr=dst_addr,
                             dst_ep=packet.dst_ep,
-                            src_ep=packet.src_ep,
                             profile=packet.profile_id,
                             cluster=packet.cluster_id,
                             sequence=packet.tsn,
