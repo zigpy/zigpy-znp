@@ -694,7 +694,7 @@ class ZNP:
             try:
                 async with asyncio.timeout(CONNECT_PROBE_TIMEOUT):
                     result = await responses.get()
-            except Exception:
+            except (Exception, asyncio.CancelledError):
                 ping_task.cancel()
                 raise
             else:
