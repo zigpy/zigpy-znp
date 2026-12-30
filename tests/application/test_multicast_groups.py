@@ -9,7 +9,7 @@ ENDPOINT = 242
 
 
 @pytest.mark.parametrize("device", FORMED_DEVICES)
-async def test_subscribe_to_multicast_group(device, make_application):
+async def test_subscribe_to_multicast_group(device, make_application, caplog):
     app, znp_server = make_application(server_cls=device)
     await app.startup(auto_form=False)
 
@@ -19,6 +19,7 @@ async def test_subscribe_to_multicast_group(device, make_application):
     # Subscribing again is a no-op
     await app.subscribe_to_multicast_group(GROUP, endpoint_id=ENDPOINT)
     assert znp_server.aps_groups == {(ENDPOINT, GROUP): t.CharacterString("")}
+    assert "Failed to add endpoint" not in caplog.text
 
     await app.shutdown()
 
