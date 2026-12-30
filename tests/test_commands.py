@@ -605,6 +605,60 @@ def test_neighbors_missing_payload():
             },
         ),
         (
+            c.MAC.GetReq.Rsp,
+            "00 0102030405060708090a0b0c0d0e0f",
+            {"Status": t.Status.SUCCESS, "Value": list(range(1, 16))},
+        ),
+        (
+            c.MAC.DataCnf.Callback,
+            "00 01 04030201 0605 02 ff 6b d8",
+            {
+                "Handle": 1,
+                "TimeStamp": 0x01020304,
+                "TimeStamp2": 0x0506,
+                "Retries": 2,
+                "LQI": 255,
+                "Correlation": 107,
+                "RSSI": -40,
+            },
+        ),
+        (
+            c.MAC.BeaconNotifyInd.Callback,
+            "01 04030201 02 0000000000000000 cdab ffcf 0f 00 ff 00"
+            " 1112131415161718 06 01 07"
+            f" 01 3412{'00' * 30} 03 a1a2a3{'00' * 29}",
+            {
+                "PanId": 0xABCD,
+                "LogicalChannel": 15,
+                "KeyIndex": 7,
+                "PendingAddrSpec": 1,
+                "AddressList": [0x34, 0x12] + [0] * 30,
+                "NSDULength": 3,
+                "NSDU": [0xA1, 0xA2, 0xA3] + [0] * 29,
+            },
+        ),
+        (
+            c.MAC.DataReq.Req,
+            "02 3412000000000000 cdab 02 01 00 0f 00"
+            " 1112131415161718 06 01 07 02 a1a2 03 04",
+            {
+                "DstPanId": 0xABCD,
+                "MSDU": b"\xa1\xa2",
+                "GpOffset": 3,
+                "GpDuration": 4,
+            },
+        ),
+        (
+            c.MAC.AssociateRsp.Req,
+            "0102030405060708 3412 00 1112131415161718 06 01 07",
+            {"NWK": 0x1234, "SecurityLevel": 6, "KeyIdMode": 1, "KeyIndex": 7},
+        ),
+        (
+            c.MAC.OrphanRsp.Req,
+            "0102030405060708 3412 01 1112131415161718 06 01 07",
+            {"NWK": 0x1234, "SecurityLevel": 6, "KeyIdMode": 1, "KeyIndex": 7},
+        ),
+        (
             c.AppConfig.BDBCommissioningNotification.Callback,
             "01 02 04",
             {
@@ -615,7 +669,7 @@ def test_neighbors_missing_payload():
     ],
 )
 def test_firmware_frame_layouts(command, data, expected):
-    """Parse frames laid out the way Z-Stack builds them."""
+    """Parse frames laid out the way Z-Stack builds or reads them."""
     frame = frames.GeneralFrame(command.header, t.Bytes.fromhex(data))
     parsed = command.from_frame(frame)
 
