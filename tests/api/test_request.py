@@ -379,9 +379,9 @@ async def test_request_priority_order(connected_znp):
     # The first request is sent immediately, the others wait for its response
     await asyncio.gather(
         znp.request(c.UTIL.TimeAlive.Req()),
-        znp.request(c.UTIL.TimeAlive.Req()),
-        znp.request(c.SYS.Ping.Req()),
         znp.request(c.UTIL.AssocRemove.Req(IEEE=t.EUI64.convert("00" * 8))),
+        znp.request(c.SYS.Ping.Req()),
+        znp.request(c.UTIL.TimeAlive.Req()),
     )
 
     assert order == [
