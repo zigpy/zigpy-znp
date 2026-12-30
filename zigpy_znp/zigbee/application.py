@@ -32,7 +32,6 @@ ZHA_ENDPOINT = 1
 ZDO_PROFILE = 0x0000
 
 # All of these are in seconds
-STARTUP_TIMEOUT = 5
 DATA_CONFIRM_TIMEOUT = 8
 EXTENDED_DATA_CONFIRM_TIMEOUT = 30
 DEVICE_JOIN_MAX_DELAY = 5
@@ -44,11 +43,6 @@ CHILD_AGING_MIN_BUILD_ID = 20230507
 LOGGER = logging.getLogger(__name__)
 
 
-class RetryMethod(t.bitmap8):
-    NONE = 0
-    AssocRemove = 2 << 0
-
-
 class ControllerApplication(zigpy.application.ControllerApplication):
     SCHEMA = conf.CONFIG_SCHEMA
 
@@ -57,7 +51,8 @@ class ControllerApplication(zigpy.application.ControllerApplication):
 
         self._znp: ZNP | None = None
         self._version_rsp = None
-        self._join_announce_tasks: dict[t.EUI64, asyncio.TimerHandle] = {}
+        # Joins waiting for an announcement: the joining NWK and the timer, by IEEE
+        self._join_announce_tasks: dict[t.EUI64, tuple[t.NWK, asyncio.TimerHandle]] = {}
 
     ##################################################################
     # Implementation of the core zigpy ControllerApplication methods #
@@ -76,6 +71,12 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         self._bind_callbacks()
 
     async def disconnect(self):
+        # Joins still waiting for an announcement must not be handled once disconnected
+        for _, handle in self._join_announce_tasks.values():
+            handle.cancel()
+
+        self._join_announce_tasks.clear()
+
         if self._znp is not None:
             try:
                 await self._znp.reset(wait_for_reset=False)
@@ -452,7 +453,8 @@ class ControllerApplication(zigpy.application.ControllerApplication):
 
                 # Cancel any existing TC join timers so we don't double announce
                 if ieee in self._join_announce_tasks:
-                    self._join_announce_tasks.pop(ieee).cancel()
+                    _, handle = self._join_announce_tasks.pop(ieee)
+                    handle.cancel()
 
         self.packet_received(packet)
 
@@ -485,7 +487,8 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         self.create_task(self._discover_route(msg.SrcNwk))
 
         if msg.SrcIEEE in self._join_announce_tasks:
-            self._join_announce_tasks.pop(msg.SrcIEEE).cancel()
+            _, handle = self._join_announce_tasks.pop(msg.SrcIEEE)
+            handle.cancel()
 
         # If the device already exists, immediately trigger a join to update its NWK.
         try:
@@ -503,7 +506,7 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         # Some devices really don't like zigpy beginning its initialization process
         # before the device has announced itself. Wait a second or two before calling
         # `handle_join`, just in case the device announces itself first.
-        self._join_announce_tasks[msg.SrcIEEE] = asyncio.get_running_loop().call_later(
+        handle = asyncio.get_running_loop().call_later(
             DEVICE_JOIN_MAX_DELAY,
             lambda: self.handle_join(
                 nwk=msg.SrcNwk,
@@ -511,9 +514,20 @@ class ControllerApplication(zigpy.application.ControllerApplication):
                 parent_nwk=msg.ParentNwk,
             ),
         )
+        self._join_announce_tasks[msg.SrcIEEE] = (msg.SrcNwk, handle)
 
     def on_zdo_device_leave(self, msg: c.ZDO.LeaveInd.Callback) -> None:
         LOGGER.info("ZDO device left: %s", msg)
+
+        # A device that left before announcing itself must not be joined afterwards. A
+        # late leave for an old NWK does not affect a pending join with a new one.
+        if msg.IEEE in self._join_announce_tasks:
+            nwk, handle = self._join_announce_tasks[msg.IEEE]
+
+            if nwk == msg.NWK:
+                del self._join_announce_tasks[msg.IEEE]
+                handle.cancel()
+
         self.handle_leave(nwk=msg.NWK, ieee=msg.IEEE)
 
     async def on_af_message(self, msg: c.AF.IncomingMsg.Callback) -> None:
@@ -615,10 +629,10 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         except (TimeoutError, CommandNotRecognized):
             LOGGER.info("This build of Z-Stack does not appear to support LED control")
 
-    async def _write_stack_settings(self) -> bool:
+    async def _write_stack_settings(self) -> None:
         """
-        Writes network-independent Z-Stack settings to NVRAM.
-        If no settings actually change, no reset will be performed.
+        Writes network-independent Z-Stack settings to NVRAM, if they changed. They take
+        effect after a reset.
         """
 
         # It's better to be explicit than rely on the NVRAM defaults
@@ -642,8 +656,6 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             OsalNvIds.ZDO_DIRECT_CB: t.Bool(True),
         }
 
-        any_changed = False
-
         for nvid, value in settings.items():
             try:
                 current_value = await self._znp.nvram.osal_read(
@@ -655,9 +667,6 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             # There is no point in issuing a write if the value will not change
             if current_value != value:
                 await self._znp.nvram.osal_write(nvid, value)
-                any_changed = True
-
-        return any_changed
 
     def _find_endpoint(self, dst_ep: int, profile: int, cluster: int) -> int:
         """
@@ -704,7 +713,6 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         self,
         dst_addr: t.AddrModeAddress,
         dst_ep: int,
-        src_ep: int,
         profile: int,
         cluster: int,
         sequence: int,
@@ -716,7 +724,7 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         extended_timeout: bool = False,
     ) -> None:
         """
-        Used by `request`/`mrequest`/`broadcast` to send a request.
+        Used by `send_packet` to send a request.
         Picks the correct request sending mechanism and fixes endpoint information.
         """
 
@@ -816,28 +824,38 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             # Broadcasts and ZDO requests will not receive a confirmation
             await self._znp.request(request=request, RspStatus=t.Status.SUCCESS)
         else:
+            request_task = asyncio.create_task(
+                self._znp.request_callback_rsp(
+                    request=request,
+                    RspStatus=t.Status.SUCCESS,
+                    callback=c.AF.DataConfirm.Callback(
+                        partial=True,
+                        TSN=sequence,
+                        # XXX: can this ever not match?
+                        # Endpoint=src_ep,
+                    ),
+                    # Multicasts eventually receive a confirmation but waiting for
+                    # it is unnecessary
+                    background=(dst_addr.mode == t.AddrMode.Group),
+                )
+            )
+
+            # Nothing awaits the task once we time out or are cancelled. Retrieve its
+            # exception, so that asyncio does not log it as an error.
+            request_task.add_done_callback(
+                lambda task: None if task.cancelled() else task.exception()
+            )
+
             async with asyncio.timeout(
                 EXTENDED_DATA_CONFIRM_TIMEOUT
                 if extended_timeout
                 else DATA_CONFIRM_TIMEOUT
             ):
-                # Shield from cancellation to prevent requests that time out in higher
-                # layers from missing expected responses
-                response = await asyncio.shield(
-                    self._znp.request_callback_rsp(
-                        request=request,
-                        RspStatus=t.Status.SUCCESS,
-                        callback=c.AF.DataConfirm.Callback(
-                            partial=True,
-                            TSN=sequence,
-                            # XXX: can this ever not match?
-                            # Endpoint=src_ep,
-                        ),
-                        # Multicasts eventually receive a confirmation but waiting for
-                        # it is unnecessary
-                        background=(dst_addr.mode == t.AddrMode.Group),
-                    )
-                )
+                # The task isn't cancelled with us, to prevent requests that time out in
+                # higher layers from missing expected responses. `asyncio.shield` would
+                # log its exception as an error with some versions of Python.
+                await asyncio.wait([request_task])
+                response = request_task.result()
 
                 # Both the callback and the response can have an error status
                 if response.Status != t.Status.SUCCESS:
@@ -932,7 +950,6 @@ class ControllerApplication(zigpy.application.ControllerApplication):
                         await self._send_request_raw(
                             dst_addr=dst_addr,
                             dst_ep=packet.dst_ep,
-                            src_ep=packet.src_ep,
                             profile=packet.profile_id,
                             cluster=packet.cluster_id,
                             sequence=packet.tsn,

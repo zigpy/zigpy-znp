@@ -3,7 +3,7 @@
 [![Build Status](https://github.com/zigpy/zigpy-znp/workflows/CI/badge.svg)](https://github.com/zigpy/zigpy-znp/actions)
 [![Coverage Status](https://codecov.io/gh/zigpy/zigpy-znp/branch/dev/graph/badge.svg?token=Y1994N9D74)](https://codecov.io/gh/zigpy/zigpy-znp)
 
-**[zigpy-znp](https://github.com/zigpy/zigpy-znp/)** is a Python library that adds support for common [Texas Instruments ZNP (Zigbee Network Processors)](http://dev.ti.com/tirex/content/simplelink_zigbee_sdk_plugin_2_20_00_06/docs/zigbee_user_guide/html/zigbee/introduction.html) [Zigbee](https://www.zigbee.org) radio modules to [zigpy](https://github.com/zigpy/), a Python Zigbee stack project.
+**[zigpy-znp](https://github.com/zigpy/zigpy-znp/)** is a Python library that adds support for common Texas Instruments ZNP (Zigbee Network Processors) [Zigbee](https://www.zigbee.org) radio modules to [zigpy](https://github.com/zigpy/), a Python Zigbee stack project.
 
 Together with zigpy and compatible home automation software (namely Home Assistant's [ZHA (Zigbee Home Automation) integration component](https://www.home-assistant.io/integrations/zha/)), you can directly control Zigbee devices such as Philips Hue, GE, OSRAM LIGHTIFY, Xiaomi/Aqara, IKEA Tradfri, Samsung SmartThings, and many more.
 
@@ -13,7 +13,7 @@ Together with zigpy and compatible home automation software (namely Home Assista
 Install the Python module within your virtual environment:
 
 ```console
-$ virtualenv -p python3.8 venv                                # if you don't already have one
+$ python3 -m venv venv                                        # if you don't already have one
 $ source venv/bin/activate
 (venv) $ pip install git+https://github.com/zigpy/zigpy-znp/  # latest commit from Git
 (venv) $ pip install zigpy-znp                                # or, latest stable from PyPI
@@ -32,16 +32,8 @@ Upgrade the package within your virtual environment (requires `git`):
 
 Launch Home Assistant with the `--skip-pip` command line option to prevent zigpy-znp from being downgraded. Running with this option may prevent newly added integrations from installing required packages.
 
-### Testing `dev` with Home Assistant OS
-
- - Add https://github.com/home-assistant/hassio-addons-development as an addon repository.
- - Install the "Custom deps deployment" addon.
- - Add the following to your `configuration.yaml` file:
-   ```yaml
-   apk: []
-   pypi:
-     - git+https://github.com/zigpy/zigpy-znp/
-	 ```
+### Testing `dev` with other types of installation
+Follow [the steps for zigpy](https://github.com/zigpy/zigpy/blob/dev/CONTRIBUTING.md#testing-new-releases) with the requirement `"zigpy-znp @ git+https://github.com/zigpy/zigpy-znp.git@dev"`.
 
 # Configuration
 Below are the defaults with the top-level Home Assistant `zha:` key.
@@ -68,13 +60,10 @@ zha:
       skip_bootloader: True
 
       # Timeout for synchronous requests' responses
-      sreq_timeout: 15
+      sync_request_timeout: 15
 
       # Timeout for asynchronous requests' callback responses
-      arsp_timeout: 30
-
-      # Delay between auto-reconnect attempts in case the device gets disconnected
-      auto_reconnect_retry_delay: 5
+      async_response_timeout: 30
 
       # Pin states for skipping the bootloader
       connect_rts_pin_states: [off, on, off]
@@ -89,7 +78,6 @@ in **[`TOOLS.md`](./TOOLS.md)** but a brief description of each tool is included
  - **`energy_scan`**: Performs a continuous energy scan to check for non-Zigbee interference.
  - **`flash_read`**: For CC2531s, reads firmware from flash.
  - **`flash_write`**: For CC2531s, writes a firmware `.bin` to flash.
- - **`form_network`**: Forms a network with randomized settings on channel 15.
  - **`network_backup`**: Backs up the network data and device information into a human-readable JSON document.
  - **`network_restore`**: Restores a JSON network backup to the adapter.
  - **`network_scan`**: Actively sends beacon requests for network stumbling.
@@ -111,9 +99,9 @@ Tip! Adapters listed as "[Texas Instruments sticks compatible with Zigbee2MQTT](
 ## Reference hardware for this project
 These specific adapters are used as reference hardware for development and testing by zigpy-znp developers:
 
- - [TI LAUNCHXL-CC26X2R1](https://www.ti.com/tool/LAUNCHXL-CC26X2R1) running [Z-Stack 3 firmware (based on version 4.40.00.44)](https://github.com/Koenkk/Z-Stack-firmware/tree/master/coordinator/Z-Stack_3.x.0/bin). You can flash `CC2652R_20210120.hex` using [TI's UNIFLASH](https://www.ti.com/tool/download/UNIFLASH).
- - [Electrolama zzh CC2652R](https://electrolama.com/projects/zig-a-zig-ah/) and [Slaesh CC2652R](https://slae.sh/projects/cc2652/) sticks running [Z-Stack 3 firmware (based on version 4.40.00.44)](https://github.com/Koenkk/Z-Stack-firmware/tree/master/coordinator/Z-Stack_3.x.0/bin). You can flash `CC2652R_20210120.hex` or `CC2652RB_20210120.hex` respectively using [cc2538-bsl](https://github.com/JelmerT/cc2538-bsl).
- - CC2531 running [Z-Stack Home 1.2](https://github.com/Koenkk/Z-Stack-firmware/blob/master/coordinator/Z-Stack_Home_1.2/bin/default/CC2531_DEFAULT_20190608.zip). You can flash `CC2531ZNP-Prod.bin` to your stick directly with `zigpy_znp`: `python -m zigpy_znp.tools.flash_write -i /path/to/CC2531ZNP-Prod.bin /dev/serial/by-id/YOUR-CC2531` if your stick already has a serial bootloader.
+ - [TI LAUNCHXL-CC26X2R1](https://www.ti.com/tool/LAUNCHXL-CC26X2R1) running [Z-Stack 3 firmware (based on version 4.40.00.44)](https://github.com/Koenkk/Z-Stack-firmware/releases). You can flash `CC2652R_20210120.hex` using [TI's UNIFLASH](https://www.ti.com/tool/download/UNIFLASH).
+ - [Electrolama zzh CC2652R](https://electrolama.com/projects/zig-a-zig-ah/) and [Slaesh CC2652R](https://slae.sh/projects/cc2652/) sticks running [Z-Stack 3 firmware (based on version 4.40.00.44)](https://github.com/Koenkk/Z-Stack-firmware/releases). You can flash `CC2652R_20210120.hex` or `CC2652RB_20210120.hex` respectively using [cc2538-bsl](https://github.com/JelmerT/cc2538-bsl).
+ - CC2531 running [Z-Stack Home 1.2](https://github.com/Koenkk/Z-Stack-firmware/tree/master/coordinator/Z-Stack_Home_1.2/bin/default). You can flash `CC2531ZNP-Prod.bin` to your stick directly with `zigpy_znp`: `python -m zigpy_znp.tools.flash_write -i /path/to/CC2531ZNP-Prod.bin /dev/serial/by-id/YOUR-CC2531` if your stick already has a serial bootloader.
 
 ## Texas Instruments Chip Part Numbers
 Texas Instruments (TI) has quite a few different wireless MCU chips and they are all used/mentioned in open-source Zigbee world which can be daunting if you are just starting out. Here is a quick summary of part numbers and key features.
@@ -153,8 +141,8 @@ Tagged versions will also be released via PyPI
 # How to contribute
 
 If you are looking to make a code or documentation contribution to this project we suggest that you follow the steps in these guides:
-- https://github.com/firstcontributions/first-contributions/blob/master/README.md
-- https://github.com/firstcontributions/first-contributions/blob/master/github-desktop-tutorial.md
+- https://github.com/firstcontributions/first-contributions
+- https://github.com/firstcontributions/first-contributions/blob/main/docs/gui-tool-tutorials/github-desktop-tutorial.md
 
 # Related projects
 
