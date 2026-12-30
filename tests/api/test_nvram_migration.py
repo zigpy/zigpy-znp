@@ -107,3 +107,41 @@ async def test_addrmgr_rewrite_fix(device, make_connected_znp):
 
     # But nothing will change
     assert nvram[OsalNvIds.ADDRMGR] == old_addrmgr2
+
+
+@pytest.mark.parametrize("needs_repair", [False, True])
+@pytest.mark.parametrize("device", FORMED_DEVICES)
+async def test_migration_on_startup(device, needs_repair, make_application):
+    app, znp_server = make_application(server_cls=device)
+
+    # A network formed by older versions of zigpy-znp has no migration ID
+    nvram = znp_server._nvram[ExNvIds.LEGACY]
+    nvram.pop(OsalNvIds.ZIGPY_ZNP_MIGRATION_ID, None)
+
+    # Its empty address manager entries can be those of a different Z-Stack version
+    if device.version >= 3.30:
+        table = znp_server._nvram[ExNvIds.ADDRMGR]
+        nvids = list(table)
+        empty = const.EMPTY_ADDR_MGR_ENTRY_ZSTACK3
+        wrong = const.EMPTY_ADDR_MGR_ENTRY_ZSTACK1
+    else:
+        table = nvram
+        nvids = [OsalNvIds.ADDRMGR]
+        empty = const.EMPTY_ADDR_MGR_ENTRY_ZSTACK1
+        wrong = const.EMPTY_ADDR_MGR_ENTRY_ZSTACK3
+
+    correct = {nvid: bytes(table[nvid]) for nvid in nvids}
+
+    for nvid in nvids if needs_repair else []:
+        table[nvid] = correct[nvid].replace(
+            empty.serialize(align=device.align_structs),
+            wrong.serialize(align=device.align_structs),
+        )
+
+    assert ({nvid: bytes(table[nvid]) for nvid in nvids} != correct) == needs_repair
+
+    await app.startup(auto_form=False)
+    assert nvram[OsalNvIds.ZIGPY_ZNP_MIGRATION_ID] == b"\x01"
+    assert {nvid: bytes(table[nvid]) for nvid in nvids} == correct
+
+    await app.shutdown()

@@ -1,4 +1,5 @@
 import asyncio
+import gc
 
 import pytest
 import zigpy.endpoint
@@ -405,7 +406,6 @@ async def test_request_cancellation_shielding(device, make_application, mocker):
     # The data confirm timeout must be shorter than the ARSP timeout
     mocker.spy(app._znp, "_unhandled_command")
     mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.1)
-    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 1
 
     device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
 
@@ -450,17 +450,51 @@ async def test_request_cancellation_shielding(device, make_application, mocker):
     await app.shutdown()
 
 
+async def test_request_without_confirm_logs_no_error(make_application, mocker):
+    app, znp_server = make_application(server_cls=FormedLaunchpadCC26X2R1)
+    await app.startup(auto_form=False)
+
+    mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.05)
+    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 0.1
+
+    device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
+
+    # The request is accepted but its confirm never arrives
+    znp_server.reply_to(
+        c.AF.DataRequestExt.Req(partial=True),
+        responses=[c.AF.DataRequestExt.Rsp(Status=t.Status.SUCCESS)],
+    )
+
+    exception_handler = mocker.Mock()
+    asyncio.get_running_loop().set_exception_handler(exception_handler)
+
+    with pytest.raises(asyncio.TimeoutError):
+        await app.request(
+            device=device,
+            profile=260,
+            cluster=1,
+            src_ep=1,
+            dst_ep=1,
+            sequence=1,
+            data=b"\x00",
+        )
+
+    # The shielded request times out later, with nobody waiting for it
+    await asyncio.sleep(0.2)
+    gc.collect()
+
+    assert exception_handler.call_count == 0
+
+    await app.shutdown()
+
+
 @pytest.mark.parametrize("device", [FormedLaunchpadCC26X2R1])
-async def test_request_recovery_route_rediscovery_zdo(device, make_application, mocker):
+async def test_request_recovery_route_rediscovery_zdo(device, make_application):
     TSN = 1
 
     app, znp_server = make_application(server_cls=device)
 
     await app.startup(auto_form=False)
-
-    # The data confirm timeout must be shorter than the ARSP timeout
-    mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.1)
-    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 1
 
     device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
 
@@ -534,14 +568,11 @@ async def test_request_recovery_route_rediscovery_zdo(device, make_application, 
 
 
 @pytest.mark.parametrize("device", [FormedLaunchpadCC26X2R1])
-async def test_request_recovery_route_rediscovery_af(device, make_application, mocker):
+@pytest.mark.parametrize("failure", [t.Status.NWK_NO_ROUTE, t.Status.APS_NO_ACK])
+async def test_request_recovery_route_rediscovery_af(device, failure, make_application):
     app, znp_server = make_application(server_cls=device)
 
     await app.startup(auto_form=False)
-
-    # The data confirm timeout must be shorter than the ARSP timeout
-    mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.1)
-    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 1
 
     device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
 
@@ -552,7 +583,7 @@ async def test_request_recovery_route_rediscovery_af(device, make_application, m
         nonlocal route_discovered
 
         return c.AF.DataConfirm.Callback(
-            Status=t.Status.SUCCESS if route_discovered else t.Status.NWK_NO_ROUTE,
+            Status=t.Status.SUCCESS if route_discovered else failure,
             Endpoint=1,
             TSN=1,
         )
@@ -586,15 +617,61 @@ async def test_request_recovery_route_rediscovery_af(device, make_application, m
         dst_ep=1,
         sequence=1,
         data=b"\x00",
+        ask_for_ack=True,
     )
 
     await was_route_discovered
     await app.shutdown()
 
 
+@pytest.mark.parametrize("device", FORMED_DEVICES)
+async def test_request_aps_no_ack_persistent(device, make_application):
+    # Older firmwares can't rediscover the route, so the request is not sent again
+    can_discover_route = device is FormedLaunchpadCC26X2R1
+
+    app, znp_server = make_application(server_cls=device)
+
+    await app.startup(auto_form=False)
+
+    device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
+
+    data_request = znp_server.reply_to(
+        c.AF.DataRequestExt.Req(partial=True),
+        responses=[
+            c.AF.DataRequestExt.Rsp(Status=t.Status.SUCCESS),
+            c.AF.DataConfirm.Callback(Status=t.Status.APS_NO_ACK, Endpoint=1, TSN=1),
+        ],
+    )
+
+    route_discovery = znp_server.reply_to(
+        c.ZDO.ExtRouteDisc.Req(
+            Dst=device.nwk, Options=c.zdo.RouteDiscoveryOptions.UNICAST, partial=True
+        ),
+        responses=[c.ZDO.ExtRouteDisc.Rsp(Status=t.Status.SUCCESS)],
+    )
+
+    with pytest.raises(DeliveryError) as exc_info:
+        await app.request(
+            device=device,
+            profile=260,
+            cluster=1,
+            src_ep=1,
+            dst_ep=1,
+            sequence=1,
+            data=b"\x00",
+            ask_for_ack=True,
+        )
+
+    assert exc_info.value.status == t.Status.APS_NO_ACK
+    assert data_request.call_count == (2 if can_discover_route else 1)
+    assert route_discovery.call_count == (1 if can_discover_route else 0)
+
+    await app.shutdown()
+
+
 @pytest.mark.parametrize("device", [FormedLaunchpadCC26X2R1])
 async def test_request_recovery_route_rediscovery_then_assoc_failure(
-    device, make_application, mocker
+    device, make_application
 ):
     # A NWK_NO_ROUTE failure that consumes the first attempt, followed by a
     # first-time MAC_TRANSACTION_EXPIRED recovery on the final attempt, must surface
@@ -602,9 +679,6 @@ async def test_request_recovery_route_rediscovery_then_assoc_failure(
     app, znp_server = make_application(server_cls=device)
 
     await app.startup(auto_form=False)
-
-    mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.1)
-    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 1
 
     device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
 
@@ -685,15 +759,11 @@ async def test_request_recovery_route_rediscovery_then_assoc_failure(
 @pytest.mark.parametrize("fw_assoc_remove", [True, False])
 @pytest.mark.parametrize("final_status", [t.Status.SUCCESS, t.Status.APS_NO_ACK])
 async def test_request_recovery_assoc_remove(
-    device_cls, fw_assoc_remove, final_status, make_application, mocker
+    device_cls, fw_assoc_remove, final_status, make_application
 ):
     app, znp_server = make_application(server_cls=device_cls)
 
     await app.startup(auto_form=False)
-
-    mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.1)
-
-    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 1
 
     device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
 
@@ -956,5 +1026,90 @@ async def test_send_packet_failure_disconnected(device, make_application, mocker
         await app.send_packet(packet)
 
     assert "Coordinator is disconnected" in str(excinfo.value)
+
+    await app.shutdown()
+
+
+@pytest.mark.parametrize(
+    "tx_options, expected_options",
+    [
+        (zigpy_t.TransmitOptions.NONE, c.af.TransmitOptions.NONE),
+        (zigpy_t.TransmitOptions.ACK, c.af.TransmitOptions.ACK_REQUEST),
+        (
+            zigpy_t.TransmitOptions.ACK | zigpy_t.TransmitOptions.APS_Encryption,
+            (c.af.TransmitOptions.ACK_REQUEST | c.af.TransmitOptions.ENABLE_SECURITY),
+        ),
+    ],
+)
+async def test_send_packet_options(tx_options, expected_options, make_application):
+    app, znp_server = make_application(server_cls=FormedLaunchpadCC26X2R1)
+    await app.startup(auto_form=False)
+
+    data_req = znp_server.reply_once_to(
+        request=c.AF.DataRequestExt.Req(partial=True, DstEndpoint=1),
+        responses=[
+            c.AF.DataRequestExt.Rsp(Status=t.Status.SUCCESS),
+            c.AF.DataConfirm.Callback(Status=t.Status.SUCCESS, Endpoint=1, TSN=0xDE),
+        ],
+    )
+
+    await app.send_packet(
+        zigpy_t.ZigbeePacket(
+            src=zigpy_t.AddrModeAddress(addr_mode=zigpy_t.AddrMode.NWK, address=0x0000),
+            src_ep=1,
+            dst=zigpy_t.AddrModeAddress(addr_mode=zigpy_t.AddrMode.NWK, address=0xEEFF),
+            dst_ep=1,
+            tsn=0xDE,
+            profile_id=0x0104,
+            cluster_id=0x0006,
+            data=zigpy_t.SerializableBytes(b"test data"),
+            tx_options=tx_options,
+        )
+    )
+
+    # Z-Stack must never discover routes by itself, zigpy-znp does it when necessary
+    assert (await data_req).Options == (
+        c.af.TransmitOptions.SUPPRESS_ROUTE_DISC_NETWORK | expected_options
+    )
+
+    await app.shutdown()
+
+
+@pytest.mark.parametrize("extended_timeout", [False, True])
+async def test_send_packet_extended_timeout(extended_timeout, make_application, mocker):
+    app, znp_server = make_application(server_cls=FormedLaunchpadCC26X2R1)
+    await app.startup(auto_form=False)
+
+    mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.01)
+
+    async def delayed_confirm(req):
+        yield c.AF.DataRequestExt.Rsp(Status=t.Status.SUCCESS)
+        await asyncio.sleep(0.05)
+        yield c.AF.DataConfirm.Callback(
+            Status=t.Status.SUCCESS, Endpoint=1, TSN=req.TSN
+        )
+
+    znp_server.reply_once_to(
+        request=c.AF.DataRequestExt.Req(partial=True, DstEndpoint=1),
+        responses=[delayed_confirm],
+    )
+
+    packet = zigpy_t.ZigbeePacket(
+        src=zigpy_t.AddrModeAddress(addr_mode=zigpy_t.AddrMode.NWK, address=0x0000),
+        src_ep=1,
+        dst=zigpy_t.AddrModeAddress(addr_mode=zigpy_t.AddrMode.NWK, address=0xEEFF),
+        dst_ep=1,
+        tsn=0xDE,
+        profile_id=0x0104,
+        cluster_id=0x0006,
+        data=zigpy_t.SerializableBytes(b"test data"),
+        extended_timeout=extended_timeout,
+    )
+
+    if extended_timeout:
+        await app.send_packet(packet)
+    else:
+        with pytest.raises(asyncio.TimeoutError):
+            await app.send_packet(packet)
 
     await app.shutdown()

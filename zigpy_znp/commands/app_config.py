@@ -55,8 +55,19 @@ class BDBCommissioningMode(t.bitmap8):
     NwkSteering = 1 << 1
     NwkFormation = 1 << 2
     FindingBinding = 1 << 3
-    Touchlink = 1 << 4
+    Initialization = 1 << 4
     ParentLost = 1 << 5
+
+
+class BDBCommissioningProcedure(t.enum8):
+    """The procedure a notification is about, not a bit of `BDBCommissioningMode`."""
+
+    Initialization = 0x00
+    NwkSteering = 0x01
+    NwkFormation = 0x02
+    FindingBinding = 0x03
+    Touchlink = 0x04
+    ParentLost = 0x05
 
 
 class InstallCodeFormat(t.enum8):
@@ -203,7 +214,7 @@ class AppConfig(t.CommandsBase, subsystem=t.Subsystem.APPConfig):
             ),
             t.Param(
                 "Mode",
-                BDBCommissioningMode,
+                BDBCommissioningProcedure,
                 "Commissioning mode to which status is related",
             ),
             t.Param(

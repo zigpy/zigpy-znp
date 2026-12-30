@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import logging
 
 import pytest
@@ -149,6 +150,32 @@ async def test_callback_rsp_background_timeout(connected_znp, mocker):
     assert len(znp._unhandled_command.mock_calls) == 0
 
 
+async def test_callback_rsp_background_missing(connected_znp, mocker):
+    znp, znp_server = connected_znp
+    znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 0.1
+
+    exception_handler = mocker.Mock()
+    asyncio.get_running_loop().set_exception_handler(exception_handler)
+
+    znp_server.reply_once_to(
+        c.UTIL.TimeAlive.Req(), responses=[c.UTIL.TimeAlive.Rsp(Seconds=123)]
+    )
+
+    # The callback never arrives
+    await znp.request_callback_rsp(
+        request=c.UTIL.TimeAlive.Req(),
+        callback=c.SYS.ResetInd.Callback(partial=True),
+        background=True,
+    )
+
+    await asyncio.sleep(0.2)
+    gc.collect()
+
+    # Nothing awaits the task that waits for it, its timeout is not an error
+    assert exception_handler.call_count == 0
+    assert not any(znp._listeners.values())
+
+
 async def test_callback_rsp_cleanup_concurrent(connected_znp, mocker):
     znp, znp_server = connected_znp
 
@@ -286,23 +313,39 @@ async def test_znp_unknown_frame(connected_znp, caplog):
     assert repr(frame) in caplog.text
 
 
-async def test_handling_known_bad_command_parsing(connected_znp, caplog):
+@pytest.mark.parametrize(
+    ("command_id", "data"),
+    [
+        # Power_Desc_rsp: really cluster 0xFF03, sent by a remote to the ZDO endpoint
+        (0x83, b"\xf1\xf4\x4c\x01\x03\x01\x01\x03"),
+        # Active_EP_rsp: an error without the endpoint count
+        (0x85, b"\x34\x12\x81\x34\x12"),
+        # Match_Desc_rsp: garbage instead of the endpoint list
+        (0x86, b"\x83\xf6\x00\x83\xf6\xac"),
+        # Parent_annce_rsp: garbage after the error
+        (0x9F, b"\x13\xdb\x84\x01\x21"),
+        # Not a ZDO response at all: cluster 0xFF0B
+        (0x8B, b"\xf1\xf4\x4c\x01"),
+        # Mgmt_Bind_rsp: NOT_SUPPORTED, without the table
+        (0xB3, b"\x42\xca\x84"),
+    ],
+)
+async def test_handling_broken_zdo_responses(connected_znp, caplog, command_id, data):
     znp, _ = connected_znp
 
-    bad_frame = GeneralFrame(
+    frame = GeneralFrame(
         header=t.CommandHeader(
-            id=0x9F, subsystem=t.Subsystem.ZDO, type=t.CommandType.AREQ
+            id=command_id, subsystem=t.Subsystem.ZDO, type=t.CommandType.AREQ
         ),
-        data=b"\x13\xdb\x84\x01\x21",
+        data=data,
     )
 
-    caplog.set_level(logging.WARNING)
-    znp.frame_received(bad_frame)
+    # zigpy receives the response as `ZDO.MsgCbIncoming`
+    caplog.set_level(logging.DEBUG)
+    assert znp.frame_received(frame) is False
 
-    # The frame is expected to fail to parse so will be logged as only a warning
-    assert len(caplog.records) == 1
-    assert caplog.records[0].levelname == "WARNING"
-    assert repr(bad_frame) in caplog.messages[0]
+    (record,) = [r for r in caplog.records if repr(frame) in r.getMessage()]
+    assert record.levelname == "DEBUG"
 
 
 async def test_handling_zdo_default_error_rsp(connected_znp, caplog):
@@ -344,3 +387,49 @@ async def test_send_failure_when_disconnected(connected_znp):
         await znp.request(c.SYS.Ping.Req())
 
     assert "Coordinator is disconnected" in str(e.value)
+
+
+async def test_request_priority(connected_znp):
+    znp, _ = connected_znp
+
+    def priority(req):
+        return znp.get_request_priority(req(partial=True))
+
+    assert (
+        priority(c.SYS.ResetReq.Req)
+        > priority(c.SYS.Ping.Req)
+        > priority(c.SYS.Version.Req)
+        > priority(c.AF.DataRequestExt.Req)
+        == priority(c.AF.DataRequestSrcRtg.Req)
+    )
+
+
+async def test_request_priority_order(connected_znp):
+    znp, znp_server = connected_znp
+    order = []
+
+    for req, rsp in [
+        (c.UTIL.TimeAlive.Req(), c.UTIL.TimeAlive.Rsp(Seconds=1)),
+        (
+            c.UTIL.AssocRemove.Req(partial=True),
+            c.UTIL.AssocRemove.Rsp(Status=t.Status.SUCCESS),
+        ),
+        (c.SYS.Ping.Req(), c.SYS.Ping.Rsp(Capabilities=t.MTCapabilities.SYS)),
+    ]:
+        znp_server.callback_for_response(req, lambda r: order.append(type(r)))
+        znp_server.reply_to(req, responses=[rsp])
+
+    # The first request is sent immediately, the others wait for its response
+    await asyncio.gather(
+        znp.request(c.UTIL.TimeAlive.Req()),
+        znp.request(c.UTIL.AssocRemove.Req(IEEE=t.EUI64.convert("00" * 8))),
+        znp.request(c.SYS.Ping.Req()),
+        znp.request(c.UTIL.TimeAlive.Req()),
+    )
+
+    assert order == [
+        c.UTIL.TimeAlive.Req,
+        c.SYS.Ping.Req,
+        c.UTIL.TimeAlive.Req,
+        c.UTIL.AssocRemove.Req,
+    ]
