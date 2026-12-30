@@ -590,6 +590,21 @@ def test_neighbors_missing_payload():
             {"Status": t.Status.SUCCESS, "AMI": 1, "KeyNVID": 2, "Option": 3},
         ),
         (
+            c.MAC.CommStatusInd.Callback,
+            "00 02 3412000000000000 03 0102030405060708 cdab 05"
+            " 1112131415161718 06 01 07",
+            {
+                "SrcAddrMode": t.AddrMode.NWK,
+                "DstAddrMode": t.AddrMode.IEEE,
+                "DstIEEE": t.EUI64.convert("08:07:06:05:04:03:02:01"),
+                "DevicePanId": 0xABCD,
+                "Reason": 5,
+                "SecurityLevel": 6,
+                "KeyIdMode": 1,
+                "KeyIndex": 7,
+            },
+        ),
+        (
             c.AppConfig.BDBCommissioningNotification.Callback,
             "01 02 04",
             {

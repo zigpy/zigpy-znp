@@ -542,10 +542,10 @@ class MAC(t.CommandsBase, subsystem=t.Subsystem.MAC):
         0x8D,
         rsp_schema=(
             t.Param("Status", t.Status, "Status is either Success (0) or Failure (1)"),
-            t.Param("DstAddrMode", t.AddrMode, "Destination address mode"),
+            t.Param("SrcAddrMode", t.AddrMode, "Source address mode"),
             t.Param("SrcIEEE", t.EUI64, "Source address"),
+            t.Param("DstAddrMode", t.AddrMode, "Destination address mode"),
             t.Param("DstIEEE", t.EUI64, "Destination address"),
-            t.Param("TimeStamp", t.uint32_t, "The timestamp of the message"),
             t.Param("DevicePanId", t.PanId, "PAN Id of the device"),
             t.Param("Reason", t.uint8_t, "Reason of communication indication"),
             t.Param("KeySource", t.KeySource, "Key Source of this data frame"),
