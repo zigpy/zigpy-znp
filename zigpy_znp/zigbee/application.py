@@ -35,6 +35,8 @@ ZDO_PROFILE = 0x0000
 DATA_CONFIRM_TIMEOUT = 8
 EXTENDED_DATA_CONFIRM_TIMEOUT = 30
 DEVICE_JOIN_MAX_DELAY = 5
+LED_CONTROL_TIMEOUT = 0.5
+ROUTE_DISCOVERY_DELAY = 0.1 * 13
 # First Koenkk Z-Stack 3.x.0 build with child aging enabled (and Xiaomi exempted)
 CHILD_AGING_MIN_BUILD_ID = 20230507
 
@@ -655,7 +657,7 @@ class ControllerApplication(zigpy.application.ControllerApplication):
 
         # XXX: If Z-Stack is not compiled with HAL_LED, it will just not respond at all
         try:
-            async with asyncio.timeout(0.5):
+            async with asyncio.timeout(LED_CONTROL_TIMEOUT):
                 await self._znp.request(
                     c.UTIL.LEDControl.Req(LED=led, Mode=mode),
                     RspStatus=t.Status.SUCCESS,
@@ -918,7 +920,7 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             ),
         )
 
-        await asyncio.sleep(0.1 * 13)
+        await asyncio.sleep(ROUTE_DISCOVERY_DELAY)
 
     async def send_packet(self, packet: zigpy.types.ZigbeePacket) -> None:
         """

@@ -207,6 +207,24 @@ async def test_on_zdo_device_join(device, make_application, mocker):
     await app.shutdown()
 
 
+async def test_on_zdo_device_rejoin_known(make_application):
+    app, znp_server = make_application(server_cls=FormedLaunchpadCC26X2R1)
+    await app.startup(auto_form=False)
+
+    ieee = t.EUI64.convert("11:22:33:44:55:66:77:88")
+    device = app.add_initialized_device(ieee=ieee, nwk=0x1234)
+
+    # The network address of a known device is updated without waiting for it to
+    # announce itself
+    znp_server.send(
+        c.ZDO.TCDevInd.Callback(SrcNwk=0x5678, SrcIEEE=ieee, ParentNwk=0x0001)
+    )
+    assert device.nwk == 0x5678
+    assert ieee not in app._join_announce_tasks
+
+    await app.shutdown()
+
+
 @pytest.mark.parametrize("device", FORMED_DEVICES)
 async def test_on_zdo_device_join_and_announce_fast(device, make_application, mocker):
     app, znp_server = make_application(server_cls=device)

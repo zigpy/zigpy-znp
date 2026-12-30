@@ -111,6 +111,8 @@ def make_znp_server(mocker):
         if shorten_delays:
             mocker.patch("zigpy_znp.api.AFTER_BOOTLOADER_SKIP_BYTE_DELAY", 0.001)
             mocker.patch("zigpy_znp.api.BOOTLOADER_PIN_TOGGLE_DELAY", 0.001)
+            mocker.patch("zigpy_znp.zigbee.application.LED_CONTROL_TIMEOUT", 0.01)
+            mocker.patch("zigpy_znp.zigbee.application.ROUTE_DISCOVERY_DELAY", 0.01)
 
         server = server_cls(config)
         server._transports = transports
