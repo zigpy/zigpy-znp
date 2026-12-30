@@ -53,6 +53,7 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         self._version_rsp = None
         # Joins waiting for an announcement: the joining NWK and the timer, by IEEE
         self._join_announce_tasks: dict[t.EUI64, tuple[t.NWK, asyncio.TimerHandle]] = {}
+        self._endpoint_profiles: dict[int, int] = {}
 
     ##################################################################
     # Implementation of the core zigpy ControllerApplication methods #
@@ -103,6 +104,8 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             ),
             RspStatus=t.Status.SUCCESS,
         )
+
+        self._endpoint_profiles[descriptor.endpoint] = descriptor.profile
 
     async def _subscribe_to_multicast_group(
         self, group_id: zigpy.types.Group, endpoint_id: int
@@ -571,9 +574,11 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         Handler for all non-ZDO messages.
         """
 
+        # Incoming messages carry no profile ID. Use the one we registered, since the
+        # coordinator device's endpoints have none until its startup interview ends.
         # XXX: Is it possible to receive messages on non-assigned endpoints?
-        if msg.DstEndpoint != 0 and msg.DstEndpoint in self._device.endpoints:
-            profile = self._device.endpoints[msg.DstEndpoint].profile_id
+        if msg.DstEndpoint in self._endpoint_profiles:
+            profile = self._endpoint_profiles[msg.DstEndpoint]
         else:
             LOGGER.warning("Received a message on an unregistered endpoint: %s", msg)
             profile = zigpy.profiles.zha.PROFILE_ID

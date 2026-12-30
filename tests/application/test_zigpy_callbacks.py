@@ -204,6 +204,44 @@ async def test_on_af_message_callback(device, make_application, mocker):
 
 
 @pytest.mark.parametrize("device", FORMED_DEVICES)
+async def test_on_af_message_during_coordinator_interview(
+    device, make_application, mocker
+):
+    app, znp_server = make_application(server_cls=device)
+    await app.startup(auto_form=False)
+
+    mocker.patch.object(app, "packet_received")
+
+    # The coordinator device's endpoints have no profile until it is interviewed
+    for endpoint in app._device.non_zdo_endpoints:
+        endpoint.profile_id = None
+
+    znp_server.send(
+        c.AF.IncomingMsg.Callback(
+            GroupId=0x0000,
+            ClusterId=2,
+            SrcAddr=0xAABB,
+            SrcEndpoint=4,
+            DstEndpoint=2,  # ZLL endpoint
+            WasBroadcast=False,
+            LQI=19,
+            SecurityUse=False,
+            TimeStamp=0,
+            TSN=0,
+            Data=b"test",
+            MacSrcAddr=0x0000,
+            MsgResultRadius=1,
+        )
+    )
+    await asyncio.sleep(0.1)
+
+    packet = app.packet_received.mock_calls[0].args[0]
+    assert packet.profile_id == 49246
+
+    await app.shutdown()
+
+
+@pytest.mark.parametrize("device", FORMED_DEVICES)
 async def test_receive_zdo_broadcast(device, make_application, mocker):
     app, znp_server = make_application(server_cls=device)
     await app.startup(auto_form=False)
