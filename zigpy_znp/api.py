@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections import Counter, defaultdict
+from collections import defaultdict
 import contextlib
 import dataclasses
 import importlib.metadata
-import itertools
 import logging
 import os
 import time
@@ -128,6 +127,15 @@ class ZNP:
         else:
             model = "CC2538" if self.nvram.align_structs else "CC2531"
             fw_variant = "Z-Stack Home 1.2" if self.version == 1.2 else "Z-Stack 3.0.x"
+
+        try:
+            model_rsp = (await self.request(c.SYS.Model.Req())).Model.decode(
+                "utf-8", errors="replace"
+            )
+        except CommandNotRecognized:
+            model_rsp = None
+        if model_rsp:
+            model = model_rsp
 
         version = await self.request(c.SYS.Version.Req())
         node_info = zigpy.state.NodeInfo(
@@ -695,7 +703,7 @@ class ZNP:
             try:
                 async with asyncio.timeout(CONNECT_PROBE_TIMEOUT):
                     result = await responses.get()
-            except Exception:
+            except (Exception, asyncio.CancelledError):
                 ping_task.cancel()
                 raise
             else:
@@ -824,18 +832,6 @@ class ZNP:
                 )
                 del self._listeners[header]
 
-        counts = Counter()
-
-        for listener in itertools.chain.from_iterable(self._listeners.values()):
-            counts[type(listener)] += 1
-
-        LOGGER.log(
-            log.TRACE,
-            "There are %d callbacks and %d one-shot listeners remaining",
-            counts[CallbackResponseListener],
-            counts[OneShotResponseListener],
-        )
-
     def frame_received(self, frame: GeneralFrame) -> bool | None:
         """
         Called when a frame has been received. Returns whether or not the frame was
@@ -844,8 +840,23 @@ class ZNP:
         XXX: Can be called multiple times in a single event loop step!
         """
 
+        # Z-Stack sends ZDO responses twice: as a `ZDO.MsgCbIncoming` callback, which
+        # zigpy uses, and with an ID made from the low byte of their cluster. The second
+        # one can be broken or unknown if a device leaves out fields of an error
+        # response, or sends a vendor-specific cluster to the ZDO endpoint.
+        # See https://github.com/home-assistant/core/issues/50005
+        is_zdo_response = (
+            frame.header.type == t.CommandType.AREQ
+            and frame.header.subsystem == t.Subsystem.ZDO
+            and 0x80 <= frame.header.id < 0xC0
+        )
+
         if frame.header not in c.COMMANDS_BY_ID:
-            LOGGER.error("Received an unknown frame: %s", frame)
+            LOGGER.log(
+                logging.DEBUG if is_zdo_response else logging.ERROR,
+                "Received an unknown frame: %s",
+                frame,
+            )
             return False
 
         command_cls = c.COMMANDS_BY_ID[frame.header]
@@ -853,10 +864,8 @@ class ZNP:
         try:
             command = command_cls.from_frame(frame, align=self.nvram.align_structs)
         except ValueError:
-            # Some commands can be received corrupted. They are not useful:
-            # https://github.com/home-assistant/core/issues/50005
-            if command_cls == c.ZDO.ParentAnnceRsp.Callback:
-                LOGGER.warning("Failed to parse broken %s as %s", frame, command_cls)
+            if is_zdo_response:
+                LOGGER.debug("Failed to parse broken %s as %s", frame, command_cls)
                 return False
 
             # Z-Stack reports a failed Simple_Desc_rsp as a "default error" response
@@ -1138,6 +1147,9 @@ class ZNP:
             try:
                 async with asyncio.timeout(timeout):
                     await callback_rsp
+            except TimeoutError:
+                # Nothing awaits this task, asyncio would log the exception as an error
+                LOGGER.debug("Never received %s for %s", callback, request)
             finally:
                 self.remove_listener(listener)
 

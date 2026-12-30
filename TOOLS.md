@@ -7,7 +7,7 @@ and will work with any Texas Instruments radio previously used with ZHA or Zigbe
 - [Installation](#installation)
   * [In Home Assistant OS](#in-home-assistant-os)
   * [In other environments](#in-other-environments)
-    + [Installing Python 3.7 or above](#installing-python-37-or-above)
+    + [Installing Python 3.11 or above](#installing-python-311-or-above)
       - [Linux](#linux)
       - [macOS](#macos)
       - [Windows](#windows)
@@ -46,12 +46,12 @@ disable ZHA to run any of the tools:
    "Integrations" section of the Home Assistant web UI.
 
 ## In other environments
-### Installing Python 3.7 or above
+### Installing Python 3.11 or above
 #### Linux
-For Ubuntu 20.04:
+For Ubuntu 24.04 and newer:
 
 ```console
-$ sudo apt install python3 python3-virtualenv  # ensure this is Python 3.7 or above
+$ sudo apt install python3 python3-venv  # ensure this is Python 3.11 or above
 ```
 
 #### macOS
@@ -59,10 +59,6 @@ $ sudo apt install python3 python3-virtualenv  # ensure this is Python 3.7 or ab
 
 ```console
 $ brew install python@3
-```
-If you want to use virtualenv (see below), install it as well
-```console
-$ brew install virtualenv
 ```
 
 #### Windows
@@ -97,7 +93,7 @@ emulator.
 For Linux and macOS:
 
 ```console
-$ virtualenv -p 3 venv
+$ python3 -m venv venv
 $ source venv/bin/activate
 ```
 
@@ -190,14 +186,11 @@ $ python -m zigpy_znp.tools.nvram_reset /dev/serial/by-id/your-radio
 Some warnings are normal, as not all entries will be present in every device.
 
 ## Network formation
-Form a new network on the command line:
+Use [zigpy-cli](https://github.com/zigpy/zigpy-cli#forming-a-network) to form a new network:
 
 ```console
-$ python -m zigpy_znp.tools.form_network /dev/serial/by-id/your-radio
+$ zigpy radio znp /dev/serial/by-id/your-radio form
 ```
-
-Currently no command line options are supported so the network will be formed only on
-channel 15 with randomly-generated settings.
 
 ## Network scan
 Nearby routers can be discovered by performing an active network scan. Pass `-a` to

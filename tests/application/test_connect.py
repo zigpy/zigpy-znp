@@ -88,7 +88,7 @@ async def test_probe_successful(device, make_znp_server):
 @pytest.mark.parametrize("device", FORMED_DEVICES)
 async def test_probe_multiple(device, make_znp_server):
     # Make sure that our listeners don't get cleaned up after each probe
-    znp_server = make_znp_server(server_cls=device, shorten_delays=False)
+    znp_server = make_znp_server(server_cls=device)
     znp_server.close = lambda: None
 
     config = conf.SCHEMA_DEVICE({conf.CONF_DEVICE_PATH: znp_server.serial_port})

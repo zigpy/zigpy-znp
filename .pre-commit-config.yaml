@@ -19,6 +19,6 @@ repos:
     hooks:
       - id: mypy
         additional_dependencies:
-          - zigpy>=1.5.0
+          - zigpy>=2.4.0
           - types-setuptools
         exclude: ^tests/

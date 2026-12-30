@@ -11,10 +11,38 @@ from zigpy_znp.types.nvids import ExNvIds, OsalNvIds
 from ..conftest import (
     ALL_DEVICES,
     FORMED_DEVICES,
+    FORMED_ZSTACK3_DEVICES,
     BaseZStack1CC2531,
     FormedLaunchpadCC26X2R1,
     FormedZStack3CC2531,
+    FormedZStack3WithModel,
+    ResetLaunchpadCC26X2R1,
 )
+
+
+@pytest.mark.parametrize(
+    "reported_model, expected_model",
+    [
+        pytest.param(None, "CC2652", id="unsupported"),
+        pytest.param(b"", "CC2652", id="empty"),
+        pytest.param(b"CC2674P10", "CC2674P10", id="cc2674p10"),
+        pytest.param(b"Caf\xc3\xa9", "Caf\u00e9", id="utf8"),
+    ],
+)
+async def test_load_network_info_model(
+    reported_model, expected_model, make_connected_znp
+):
+    if reported_model is None:
+        znp, _ = await make_connected_znp(server_cls=FormedLaunchpadCC26X2R1)
+    else:
+        znp, znp_server = await make_connected_znp(server_cls=FormedZStack3WithModel)
+        znp_server.reported_model = reported_model
+
+    await znp.load_network_info()
+
+    assert znp.node_info.model == expected_model
+
+    await znp.disconnect()
 
 
 @pytest.mark.parametrize("to_device", ALL_DEVICES)
@@ -122,6 +150,54 @@ async def test_write_settings_fast(device, make_connected_znp):
     assert len(mock_write_devices.mock_awaits) == 0
 
 
+@pytest.mark.parametrize(
+    "extra_users",
+    [
+        t.AddrMgrUserType.Default,
+        t.AddrMgrUserType.Assoc | t.AddrMgrUserType.Security,
+    ],
+)
+@pytest.mark.parametrize("device", FORMED_ZSTACK3_DEVICES)
+async def test_load_devices_binding_user_bit(device, extra_users, make_connected_znp):
+    """Address manager entries are a bitmap of users: a device that is also the
+    destination of one of the coordinator's bindings still has to be read out."""
+
+    from zigpy_znp.znp import security
+
+    znp, _ = await make_connected_znp(server_cls=device)
+    entries = await security.read_addr_manager_entries(znp)
+
+    def with_users(users):
+        return [
+            entry.replace(type=entry.type | users)
+            if entry.type & (t.AddrMgrUserType.Assoc | t.AddrMgrUserType.Security)
+            else entry
+            for entry in entries
+        ]
+
+    without_binding = with_users(extra_users)
+    await security.write_addr_manager_entries(znp, without_binding)
+    await znp.load_network_info(load_devices=True)
+    expected = znp.network_info
+
+    # Every device is read out, so none can be missing from both results
+    unused = (t.EUI64.convert("00" * 8), t.EUI64.convert("FF" * 8))
+    devices = [e for e in without_binding if e.extAddr not in unused]
+    children = [e.extAddr for e in devices if e.type & t.AddrMgrUserType.Assoc]
+    assert children
+    assert expected.children == children
+    assert expected.nwk_addresses == {e.extAddr: e.nwkAddr for e in devices}
+
+    with_binding = with_users(extra_users | t.AddrMgrUserType.Binding)
+    assert with_binding != without_binding
+    await security.write_addr_manager_entries(znp, with_binding)
+
+    await znp.load_network_info(load_devices=True)
+    assert znp.network_info == expected
+
+    await znp.disconnect()
+
+
 @pytest.mark.parametrize("device", FORMED_DEVICES)
 async def test_formation_failure_on_corrupted_nvram(device, make_connected_znp):
     formed_znp, _ = await make_connected_znp(server_cls=FormedLaunchpadCC26X2R1)
@@ -150,3 +226,33 @@ async def test_formation_failure_on_corrupted_nvram(device, make_connected_znp):
         )
 
     await write_reset_rsp
+
+
+async def test_write_network_info_keys(make_connected_znp):
+    formed_znp, _ = await make_connected_znp(server_cls=FormedLaunchpadCC26X2R1)
+    await formed_znp.load_network_info(load_devices=True)
+    await formed_znp.disconnect()
+
+    znp, znp_server = await make_connected_znp(server_cls=ResetLaunchpadCC26X2R1)
+    await znp.write_network_info(
+        network_info=formed_znp.network_info, node_info=formed_znp.node_info
+    )
+
+    # Both network key slots contain the current key
+    key = formed_znp.network_info.network_key
+    nvram = znp_server._nvram[ExNvIds.LEGACY]
+
+    for nvid in (OsalNvIds.NWK_ACTIVE_KEY_INFO, OsalNvIds.NWK_ALTERN_KEY_INFO):
+        assert nvram[nvid] == bytes([key.seq]) + key.key.serialize()
+
+    # Link keys are restored as already verified by the device
+    entries = [
+        t.TCLKDevEntry.deserialize(value, align=True)[0]
+        for value in znp_server._nvram[ExNvIds.TCLK_TABLE].values()
+    ]
+    used = [e for e in entries if e.extAddr != t.EUI64.convert("00" * 8)]
+
+    assert used
+    assert all(e.keyAttributes == t.KeyAttributes.VERIFIED_KEY for e in used)
+
+    await znp.disconnect()

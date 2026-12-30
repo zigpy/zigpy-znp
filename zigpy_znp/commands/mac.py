@@ -5,6 +5,16 @@ class AttributeValue(t.FixedList, item_type=t.uint8_t, length=16):
     pass
 
 
+# The response is 16 bytes long, including the status
+class GetAttributeValue(t.FixedList, item_type=t.uint8_t, length=15):
+    pass
+
+
+# The firmware pads the variable-length fields of a beacon to 32 bytes
+class BeaconField(t.FixedList, item_type=t.uint8_t, length=32):
+    pass
+
+
 class MAC(t.CommandsBase, subsystem=t.Subsystem.MAC):
     # MAC Reset command to reset MAC state machine
     ResetReq = t.CommandDef(
@@ -140,6 +150,8 @@ class MAC(t.CommandsBase, subsystem=t.Subsystem.MAC):
             t.Param("KeyIdMode", t.uint8_t, "Key Id Mode of this frame"),
             t.Param("KeyIndex", t.uint8_t, "Key index of this frame"),
             t.Param("MSDU", t.ShortBytes, "Actual data that will be sent"),
+            t.Param("GpOffset", t.uint8_t, "Green Power offset"),
+            t.Param("GpDuration", t.uint8_t, "Green Power duration"),
         ),
         rsp_schema=t.STATUS_SCHEMA,
     )
@@ -182,6 +194,12 @@ class MAC(t.CommandsBase, subsystem=t.Subsystem.MAC):
             t.Param("NWK", t.NWK, "Short address of the associated device"),
             # ToDo: make this an enum
             t.Param("AssocStatus", t.uint8_t, "Status of the associaiton"),
+            t.Param("KeySource", t.KeySource, "Key Source of this data frame"),
+            # ToDo: Make this an enum
+            t.Param("SecurityLevel", t.uint8_t, "Security level of this data frame"),
+            # ToDo: Make this an enum
+            t.Param("KeyIdMode", t.uint8_t, "Key Id Mode of this frame"),
+            t.Param("KeyIndex", t.uint8_t, "Key index of this frame"),
         ),
         rsp_schema=t.STATUS_SCHEMA,
     )
@@ -221,7 +239,7 @@ class MAC(t.CommandsBase, subsystem=t.Subsystem.MAC):
         ),
         rsp_schema=(
             t.Param("Status", t.Status, "Status is either Success (0) or Failure (1)"),
-            t.Param("Value", AttributeValue, "Value of the attribute"),
+            t.Param("Value", GetAttributeValue, "Value of the attribute"),
         ),
     )
 
@@ -280,6 +298,12 @@ class MAC(t.CommandsBase, subsystem=t.Subsystem.MAC):
                 t.Bool,
                 "True is the orphan is a associated member",
             ),
+            t.Param("KeySource", t.KeySource, "Key Source of this data frame"),
+            # ToDo: Make this an enum
+            t.Param("SecurityLevel", t.uint8_t, "Security level of this data frame"),
+            # ToDo: Make this an enum
+            t.Param("KeyIdMode", t.uint8_t, "Key Id Mode of this frame"),
+            t.Param("KeyIndex", t.uint8_t, "Key index of this frame"),
         ),
         rsp_schema=t.STATUS_SCHEMA,
     )
@@ -409,10 +433,11 @@ class MAC(t.CommandsBase, subsystem=t.Subsystem.MAC):
             t.Param("PendingAddrSpec", t.uint8_t, "Pending address spec"),
             t.Param(
                 "AddressList",
-                t.uint8_t,
+                BeaconField,
                 "List of address associate with the device",
             ),
-            t.Param("NSDU", t.ShortBytes, "Beacon payload"),
+            t.Param("NSDULength", t.uint8_t, "Length of the beacon payload"),
+            t.Param("NSDU", BeaconField, "Beacon payload"),
         ),
     )
 
@@ -425,6 +450,10 @@ class MAC(t.CommandsBase, subsystem=t.Subsystem.MAC):
             t.Param("Handle", t.uint8_t, "Handle of the message"),
             t.Param("TimeStamp", t.uint32_t, "The timestamp of the message"),
             t.Param("TimeStamp2", t.uint16_t, "16 bit timestamp of the message"),
+            t.Param("Retries", t.uint8_t, "Number of retries"),
+            t.Param("LQI", t.uint8_t, "Link quality of the message"),
+            t.Param("Correlation", t.uint8_t, "Correlation"),
+            t.Param("RSSI", t.int8s, "RSSI"),
         ),
     )
 
@@ -542,10 +571,10 @@ class MAC(t.CommandsBase, subsystem=t.Subsystem.MAC):
         0x8D,
         rsp_schema=(
             t.Param("Status", t.Status, "Status is either Success (0) or Failure (1)"),
-            t.Param("DstAddrMode", t.AddrMode, "Destination address mode"),
+            t.Param("SrcAddrMode", t.AddrMode, "Source address mode"),
             t.Param("SrcIEEE", t.EUI64, "Source address"),
+            t.Param("DstAddrMode", t.AddrMode, "Destination address mode"),
             t.Param("DstIEEE", t.EUI64, "Destination address"),
-            t.Param("TimeStamp", t.uint32_t, "The timestamp of the message"),
             t.Param("DevicePanId", t.PanId, "PAN Id of the device"),
             t.Param("Reason", t.uint8_t, "Reason of communication indication"),
             t.Param("KeySource", t.KeySource, "Key Source of this data frame"),
@@ -566,7 +595,7 @@ class MAC(t.CommandsBase, subsystem=t.Subsystem.MAC):
     # send (on behalf of the next higher layer) a MAC purge confirmation
     PurgeCnf = t.CommandDef(
         t.CommandType.AREQ,
-        0x9A,
+        0x90,
         rsp_schema=(
             t.Param("Status", t.Status, "Status is either Success (0) or Failure (1)"),
             t.Param("Handle", t.uint8_t, "Handle of the message"),
