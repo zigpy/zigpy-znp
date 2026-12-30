@@ -6,6 +6,7 @@ import zigpy.types as zigpy_t
 import zigpy.zdo.types as zdo_t
 
 import zigpy_znp.commands as c
+import zigpy_znp.frames as frames
 import zigpy_znp.types as t
 
 from ..conftest import FORMED_DEVICES, serialize_zdo_command
@@ -324,5 +325,168 @@ async def test_receive_af_group(device, make_application, mocker):
     assert packet.tsn == af_callback.TSN
     assert packet.lqi == af_callback.LQI
     assert packet.data.serialize() == af_callback.Data
+
+    await app.shutdown()
+
+
+@pytest.mark.parametrize("device", FORMED_DEVICES)
+async def test_receive_af_huge_message(device, make_application, mocker):
+    app, znp_server = make_application(server_cls=device)
+    await app.startup(auto_form=False)
+
+    mocker.patch.object(app, "packet_received")
+
+    # Too long for one MT frame: Z-Stack sends `AF.IncomingMsgExt` without the data
+    # and keeps the data for `AF.DataRetrieve`
+    payload = bytes(range(256)) + bytes(range(44))
+    timestamp = 0x00ABCDEF
+
+    def data_retrieve(req):
+        return c.AF.DataRetrieve.Rsp(
+            Status=t.Status.SUCCESS,
+            Data=payload[req.Index : req.Index + req.Length],
+        )
+
+    retrieve = znp_server.reply_to(
+        c.AF.DataRetrieve.Req(partial=True, TimeStamp=timestamp),
+        responses=data_retrieve,
+    )
+
+    # The frame as `MT_AfIncomingMsg` builds it: the 16-bit length but no data bytes.
+    # Only the first two bytes of the 8-byte source address field are written.
+    frame_data = (
+        t.GroupId(0x0000).serialize()
+        + t.ClusterId(0x0006).serialize()
+        + t.AddrMode.NWK.serialize()
+        + t.NWK(0xAABB).serialize()
+        + b"\xff" * 6
+        + bytes([4])  # SrcEndpoint
+        + t.PanId(0x0000).serialize()
+        + bytes([1])  # DstEndpoint
+        + bytes([0])  # WasBroadcast
+        + bytes([19])  # LQI
+        + bytes([0])  # SecurityUse
+        + t.uint32_t(timestamp).serialize()
+        + bytes([0])  # TSN
+        + t.uint16_t(len(payload)).serialize()
+        + t.NWK(0x1234).serialize()  # MacSrcAddr
+        + bytes([2])  # MsgResultRadius
+    )
+    znp_server._uart.send(
+        frames.GeneralFrame(c.AF.IncomingMsgExt.Callback.header, frame_data)
+    )
+    await asyncio.sleep(0.1)
+
+    app.packet_received.assert_called_once_with(
+        zigpy_t.ZigbeePacket(
+            profile_id=260,
+            cluster_id=0x0006,
+            src_ep=4,
+            dst_ep=1,
+            tsn=0,
+            data=t.SerializableBytes(payload),
+            src=zigpy_t.AddrModeAddress(
+                addr_mode=zigpy_t.AddrMode.NWK,
+                address=0xAABB,
+            ),
+            dst=zigpy_t.AddrModeAddress(
+                addr_mode=t.AddrMode.NWK,
+                address=app.state.node_info.nwk,
+            ),
+            lqi=19,
+            rssi=None,
+            radius=2,
+        )
+    )
+
+    # The data is read in chunks. Z-Stack frees it on its own, a zero-length read
+    # would corrupt its list of held messages.
+    requests = [call.args[0] for call in retrieve.mock_calls]
+    assert [(r.Index, r.Length) for r in requests] == [(0, 240), (240, 60)]
+
+    await app.shutdown()
+
+
+def _incoming_msg_ext_frame(*, timestamp, length, data=b"", ieee_src=False):
+    if ieee_src:
+        src = t.AddrMode.IEEE.serialize() + t.EUI64(range(8)).serialize()
+    else:
+        src = t.AddrMode.NWK.serialize() + t.NWK(0xAABB).serialize() + b"\xff" * 6
+
+    return frames.GeneralFrame(
+        c.AF.IncomingMsgExt.Callback.header,
+        t.GroupId(0x0000).serialize()
+        + t.ClusterId(0x0006).serialize()
+        + src
+        + bytes([4, 0x00, 0x00, 1, 0, 19, 0])
+        + t.uint32_t(timestamp).serialize()
+        + bytes([0])
+        + t.uint16_t(length).serialize()
+        + data
+        + t.NWK(0x1234).serialize()
+        + bytes([2]),
+    )
+
+
+@pytest.mark.parametrize(
+    "rsp",
+    [
+        # The message has already timed out in Z-Stack
+        c.AF.DataRetrieve.Rsp(Status=t.Status.FAILURE, Data=b""),
+        # Fewer bytes than requested
+        c.AF.DataRetrieve.Rsp(Status=t.Status.SUCCESS, Data=b"\x00" * 239),
+    ],
+)
+@pytest.mark.parametrize("device", FORMED_DEVICES)
+async def test_receive_af_huge_message_retrieve_fails(
+    device, rsp, make_application, mocker
+):
+    app, znp_server = make_application(server_cls=device)
+    await app.startup(auto_form=False)
+
+    mocker.patch.object(app, "packet_received")
+
+    timestamp = 0x00ABCDEF
+    retrieve = znp_server.reply_to(
+        c.AF.DataRetrieve.Req(partial=True, TimeStamp=timestamp), responses=rsp
+    )
+
+    znp_server._uart.send(_incoming_msg_ext_frame(timestamp=timestamp, length=300))
+    await asyncio.sleep(0.1)
+
+    assert app.packet_received.call_count == 0
+
+    # Reading stops at the first failed chunk
+    requests = [call.args[0] for call in retrieve.mock_calls]
+    assert [(r.Index, r.Length) for r in requests] == [(0, 240)]
+
+    await app.shutdown()
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        # Inter-PAN messages include their data
+        _incoming_msg_ext_frame(timestamp=1234, length=3, data=b"abc"),
+        # A message from a 64-bit source address
+        _incoming_msg_ext_frame(timestamp=1234, length=300, ieee_src=True),
+    ],
+)
+@pytest.mark.parametrize("device", FORMED_DEVICES)
+async def test_receive_af_message_ext_ignored(device, frame, make_application, mocker):
+    app, znp_server = make_application(server_cls=device)
+    await app.startup(auto_form=False)
+
+    mocker.patch.object(app, "packet_received")
+    retrieve = znp_server.reply_to(
+        c.AF.DataRetrieve.Req(partial=True),
+        responses=c.AF.DataRetrieve.Rsp(Status=t.Status.SUCCESS, Data=b""),
+    )
+
+    znp_server._uart.send(frame)
+    await asyncio.sleep(0.1)
+
+    assert app.packet_received.call_count == 0
+    assert retrieve.call_count == 0
 
     await app.shutdown()
