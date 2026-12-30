@@ -123,6 +123,45 @@ async def test_write_settings_fast(device, make_connected_znp):
     assert len(mock_write_devices.mock_awaits) == 0
 
 
+@pytest.mark.parametrize(
+    "extra_users",
+    [
+        t.AddrMgrUserType.Default,
+        t.AddrMgrUserType.Assoc | t.AddrMgrUserType.Security,
+    ],
+)
+@pytest.mark.parametrize("device", FORMED_ZSTACK3_DEVICES)
+async def test_load_devices_binding_user_bit(device, extra_users, make_connected_znp):
+    """Address manager entries are a bitmap of users: a device that is also the
+    destination of one of the coordinator's bindings still has to be read out."""
+
+    from zigpy_znp.znp import security
+
+    znp, _ = await make_connected_znp(server_cls=device)
+    entries = await security.read_addr_manager_entries(znp)
+
+    def with_users(users):
+        return [
+            entry.replace(type=entry.type | users)
+            if entry.type & (t.AddrMgrUserType.Assoc | t.AddrMgrUserType.Security)
+            else entry
+            for entry in entries
+        ]
+
+    await security.write_addr_manager_entries(znp, with_users(extra_users))
+    await znp.load_network_info(load_devices=True)
+    expected = znp.network_info
+
+    with_binding = with_users(extra_users | t.AddrMgrUserType.Binding)
+    assert with_binding != with_users(extra_users)
+    await security.write_addr_manager_entries(znp, with_binding)
+
+    await znp.load_network_info(load_devices=True)
+    assert znp.network_info == expected
+
+    await znp.disconnect()
+
+
 @pytest.mark.parametrize("device", FORMED_DEVICES)
 async def test_formation_failure_on_corrupted_nvram(device, make_connected_znp):
     formed_znp, _ = await make_connected_znp(server_cls=FormedLaunchpadCC26X2R1)
@@ -151,32 +190,3 @@ async def test_formation_failure_on_corrupted_nvram(device, make_connected_znp):
         )
 
     await write_reset_rsp
-
-
-@pytest.mark.parametrize("device", FORMED_ZSTACK3_DEVICES)
-async def test_load_devices_binding_user_bit(device, make_connected_znp):
-    """Address manager entries are a bitmap of users: a device that is also the
-    destination of one of the coordinator's bindings still has to be read out."""
-
-    from zigpy_znp.znp import security
-
-    znp, _ = await make_connected_znp(server_cls=device)
-    await znp.load_network_info(load_devices=True)
-    expected = znp.network_info
-
-    entries = await security.read_addr_manager_entries(znp)
-    with_binding = []
-
-    for entry in entries:
-        if entry.type & (t.AddrMgrUserType.Assoc | t.AddrMgrUserType.Security):
-            entry = entry.replace(type=entry.type | t.AddrMgrUserType.Binding)
-
-        with_binding.append(entry)
-
-    assert with_binding != entries
-    await security.write_addr_manager_entries(znp, with_binding)
-
-    await znp.load_network_info(load_devices=True)
-    assert znp.network_info == expected
-
-    await znp.disconnect()
