@@ -973,14 +973,20 @@ class ControllerApplication(zigpy.application.ControllerApplication):
                                 continue
 
                         # Perform route discovery explicitly if the stack fails and
-                        # then retry the request. `APS_NO_ACK` is included because a
-                        # stale next hop can still MAC-ACK without forwarding, and the
-                        # stack reports no `NWK_NO_ROUTE` in that case.
+                        # then retry the request. A stale next hop can still MAC-ACK
+                        # without forwarding, which is reported as `APS_NO_ACK`. That
+                        # status can also mean that only the ACK was lost, so don't send
+                        # the request again if `_discover_route` can't repair the route.
                         if (
-                            e.response.Status
-                            in (t.Status.NWK_NO_ROUTE, t.Status.APS_NO_ACK)
-                            and device is not None
+                            device is not None
                             and retry_attempt < 1
+                            and (
+                                e.response.Status == t.Status.NWK_NO_ROUTE
+                                or (
+                                    e.response.Status == t.Status.APS_NO_ACK
+                                    and self._znp.version >= 3.30
+                                )
+                            )
                         ):
                             await self._discover_route(device.nwk)
                             continue
