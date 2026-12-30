@@ -420,6 +420,35 @@ async def test_on_zdo_device_join_then_late_leave(device, make_application, mock
 
 @mock.patch("zigpy_znp.zigbee.application.DEVICE_JOIN_MAX_DELAY", new=0.1)
 @pytest.mark.parametrize("device", FORMED_DEVICES)
+async def test_on_zdo_device_join_twice(device, make_application, mocker):
+    app, znp_server = make_application(server_cls=device)
+    await app.startup(auto_form=False)
+
+    znp_server.reply_to(
+        c.ZDO.ExtRouteDisc.Req(partial=True),
+        responses=[c.ZDO.ExtRouteDisc.Rsp(Status=t.Status.SUCCESS)],
+    )
+
+    mocker.patch.object(app, "handle_join")
+
+    ieee = t.EUI64.convert("11:22:33:44:55:66:77:88")
+
+    # The device joins again with a new address before its first join is handled
+    for nwk in (0x1234, 0x5678):
+        znp_server.send(
+            c.ZDO.TCDevInd.Callback(SrcNwk=nwk, SrcIEEE=ieee, ParentNwk=0x0001)
+        )
+
+    await asyncio.sleep(0.3)
+
+    # Only the last join is handled
+    app.handle_join.assert_called_once_with(nwk=0x5678, ieee=ieee, parent_nwk=0x0001)
+
+    await app.shutdown()
+
+
+@mock.patch("zigpy_znp.zigbee.application.DEVICE_JOIN_MAX_DELAY", new=0.1)
+@pytest.mark.parametrize("device", FORMED_DEVICES)
 async def test_on_zdo_device_join_then_shutdown(device, make_application, mocker):
     app, znp_server = make_application(server_cls=device)
     await app.startup(auto_form=False)
