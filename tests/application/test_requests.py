@@ -1,4 +1,5 @@
 import asyncio
+import gc
 
 import pytest
 import zigpy.endpoint
@@ -445,6 +446,44 @@ async def test_request_cancellation_shielding(device, make_application, mocker):
     await delayed_reply_sent
 
     assert app._znp._unhandled_command.call_count == 0
+
+    await app.shutdown()
+
+
+async def test_request_without_confirm_logs_no_error(make_application, mocker):
+    app, znp_server = make_application(server_cls=FormedLaunchpadCC26X2R1)
+    await app.startup(auto_form=False)
+
+    mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.05)
+    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 0.1
+
+    device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
+
+    # The request is accepted but its confirm never arrives
+    znp_server.reply_to(
+        c.AF.DataRequestExt.Req(partial=True),
+        responses=[c.AF.DataRequestExt.Rsp(Status=t.Status.SUCCESS)],
+    )
+
+    exception_handler = mocker.Mock()
+    asyncio.get_running_loop().set_exception_handler(exception_handler)
+
+    with pytest.raises(asyncio.TimeoutError):
+        await app.request(
+            device=device,
+            profile=260,
+            cluster=1,
+            src_ep=1,
+            dst_ep=1,
+            sequence=1,
+            data=b"\x00",
+        )
+
+    # The shielded request times out later, with nobody waiting for it
+    await asyncio.sleep(0.2)
+    gc.collect()
+
+    assert exception_handler.call_count == 0
 
     await app.shutdown()
 
