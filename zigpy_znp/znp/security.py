@@ -265,20 +265,25 @@ async def read_devices(
     devices = {}
 
     for entry in addr_mgr:
-        if entry.extAddr in (
-            t.EUI64.convert("00:00:00:00:00:00:00:00"),
-            t.EUI64.convert("FF:FF:FF:FF:FF:FF:FF:FF"),
-        ) or entry.type in (
-            t.AddrMgrUserType.Default,
-            t.AddrMgrUserType.Binding,
+        # The entry type is a bitmap of the entry's users: a device that is also the
+        # destination of a binding has `Binding` set alongside its own users
+        user = entry.type & ~int(t.AddrMgrUserType.Binding)
+
+        if (
+            entry.extAddr
+            in (
+                t.EUI64.convert("00:00:00:00:00:00:00:00"),
+                t.EUI64.convert("FF:FF:FF:FF:FF:FF:FF:FF"),
+            )
+            or user == t.AddrMgrUserType.Default
         ):
             continue
-        elif entry.type in (
+        elif user in (
             t.AddrMgrUserType.Assoc,
             t.AddrMgrUserType.Assoc | t.AddrMgrUserType.Security,
             t.AddrMgrUserType.Security,
         ):
-            is_child = bool(entry.type & t.AddrMgrUserType.Assoc)
+            is_child = bool(user & t.AddrMgrUserType.Assoc)
 
             devices[entry.extAddr] = StoredDevice(
                 node_info=zigpy.state.NodeInfo(
