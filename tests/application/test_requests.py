@@ -671,11 +671,13 @@ async def test_request_aps_no_ack_persistent(device, make_application):
 
 @pytest.mark.parametrize("device", [FormedLaunchpadCC26X2R1])
 @pytest.mark.parametrize("force_route_discovery", [True, False])
+@pytest.mark.parametrize("ask_for_ack", [True, False])
 async def test_request_force_route_discovery(
-    device, force_route_discovery, make_application, mocker
+    device, force_route_discovery, ask_for_ack, make_application, mocker
 ):
     # zigpy sets `FORCE_ROUTE_DISCOVERY` on retries. Z-Stack keeps using an ACTIVE
-    # route that silently drops frames, so the route must be rediscovered first.
+    # route that silently drops frames, so the route must be rediscovered first. With an
+    # APS ACK request, a missing ACK already leads to a discovery.
     app, znp_server = make_application(server_cls=device)
 
     await app.startup(auto_form=False)
@@ -718,10 +720,11 @@ async def test_request_force_route_discovery(
         dst_ep=1,
         sequence=1,
         data=b"\x00",
+        ask_for_ack=ask_for_ack,
         force_route_discovery=force_route_discovery,
     )
 
-    if force_route_discovery:
+    if force_route_discovery and not ask_for_ack:
         assert sent == ["route_discovery", "data_request"]
     else:
         assert sent == ["data_request"]
