@@ -148,12 +148,21 @@ async def test_load_devices_binding_user_bit(device, extra_users, make_connected
             for entry in entries
         ]
 
-    await security.write_addr_manager_entries(znp, with_users(extra_users))
+    without_binding = with_users(extra_users)
+    await security.write_addr_manager_entries(znp, without_binding)
     await znp.load_network_info(load_devices=True)
     expected = znp.network_info
 
+    # Every device is read out, so none can be missing from both results
+    unused = (t.EUI64.convert("00" * 8), t.EUI64.convert("FF" * 8))
+    devices = [e for e in without_binding if e.extAddr not in unused]
+    children = [e.extAddr for e in devices if e.type & t.AddrMgrUserType.Assoc]
+    assert children
+    assert expected.children == children
+    assert expected.nwk_addresses == {e.extAddr: e.nwkAddr for e in devices}
+
     with_binding = with_users(extra_users | t.AddrMgrUserType.Binding)
-    assert with_binding != with_users(extra_users)
+    assert with_binding != without_binding
     await security.write_addr_manager_entries(znp, with_binding)
 
     await znp.load_network_info(load_devices=True)
