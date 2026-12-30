@@ -405,7 +405,6 @@ async def test_request_cancellation_shielding(device, make_application, mocker):
     # The data confirm timeout must be shorter than the ARSP timeout
     mocker.spy(app._znp, "_unhandled_command")
     mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.1)
-    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 1
 
     device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
 
