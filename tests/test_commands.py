@@ -559,3 +559,51 @@ def test_neighbors_missing_payload():
         Src=0x821F,
         Status=t.ZDOStatus.NOT_SUPPORTED,
     )
+
+
+@pytest.mark.parametrize(
+    ("command", "data", "expected"),
+    [
+        (
+            c.ZDO.ServerDiscRsp.Callback,
+            "0000 00 3412",
+            {"Status": t.ZDOStatus.SUCCESS, "ServerMask": 0x1234},
+        ),
+        (
+            c.ZDO.ExtNwkInfo.Rsp,
+            "0000 09 3412 0000 1112131415161718 0102030405060708 0f",
+            {"State": t.DeviceState.StartedAsCoordinator, "Channel": 15},
+        ),
+        (
+            c.ZDO.IEEEAddrRsp.Callback,
+            "00 0102030405060708 3412 05 02 0100 0200",
+            {"Index": 5, "NumAssoc": 2, "Devices": [0x0001, 0x0002]},
+        ),
+        (
+            c.ZDO.NwkAddrRsp.Callback,
+            "00 0102030405060708 3412 05 02 0100 0200",
+            {"Index": 5, "NumAssoc": 2, "Devices": [0x0001, 0x0002]},
+        ),
+        (
+            c.ZDO.SecEntryLookupExt.Rsp,
+            "00 0100 0200 03",
+            {"Status": t.Status.SUCCESS, "AMI": 1, "KeyNVID": 2, "Option": 3},
+        ),
+        (
+            c.AppConfig.BDBCommissioningNotification.Callback,
+            "01 02 04",
+            {
+                "Mode": c.app_config.BDBCommissioningProcedure.NwkFormation,
+                "RemainingModes": c.app_config.BDBCommissioningMode.NwkFormation,
+            },
+        ),
+    ],
+)
+def test_firmware_frame_layouts(command, data, expected):
+    """Parse frames laid out the way Z-Stack builds them."""
+    frame = frames.GeneralFrame(command.header, t.Bytes.fromhex(data))
+    parsed = command.from_frame(frame)
+
+    # Creating the command also checks the types, equal enum values are not enough
+    assert command(partial=True, **expected).matches(parsed)
+    assert parsed.to_frame() == frame
