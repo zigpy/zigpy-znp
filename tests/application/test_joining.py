@@ -379,6 +379,47 @@ async def test_on_zdo_device_join_then_leave(device, make_application, mocker):
 
 @mock.patch("zigpy_znp.zigbee.application.DEVICE_JOIN_MAX_DELAY", new=0.1)
 @pytest.mark.parametrize("device", FORMED_DEVICES)
+async def test_on_zdo_device_join_then_late_leave(device, make_application, mocker):
+    app, znp_server = make_application(server_cls=device)
+    await app.startup(auto_form=False)
+
+    znp_server.reply_to(
+        c.ZDO.ExtRouteDisc.Req(partial=True),
+        responses=[c.ZDO.ExtRouteDisc.Rsp(Status=t.Status.SUCCESS)],
+    )
+
+    mocker.patch.object(app, "handle_join")
+
+    old_nwk = 0x1234
+    new_nwk = 0x5678
+    ieee = t.EUI64.convert("11:22:33:44:55:66:77:88")
+
+    znp_server.send(
+        c.ZDO.TCDevInd.Callback(SrcNwk=new_nwk, SrcIEEE=ieee, ParentNwk=0x0001)
+    )
+    await asyncio.sleep(0)
+
+    # The leave of the device's old network address arrives after its new join
+    znp_server.send(
+        c.ZDO.LeaveInd.Callback(
+            NWK=old_nwk,
+            IEEE=ieee,
+            Request=t.Bool.false,
+            Remove=t.Bool.false,
+            Rejoin=t.Bool.false,
+        )
+    )
+
+    await asyncio.sleep(0.3)
+
+    # The join with the new address is still handled
+    app.handle_join.assert_called_once_with(nwk=new_nwk, ieee=ieee, parent_nwk=0x0001)
+
+    await app.shutdown()
+
+
+@mock.patch("zigpy_znp.zigbee.application.DEVICE_JOIN_MAX_DELAY", new=0.1)
+@pytest.mark.parametrize("device", FORMED_DEVICES)
 async def test_on_zdo_device_join_then_shutdown(device, make_application, mocker):
     app, znp_server = make_application(server_cls=device)
     await app.startup(auto_form=False)

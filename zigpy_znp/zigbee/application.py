@@ -55,7 +55,8 @@ class ControllerApplication(zigpy.application.ControllerApplication):
 
         self._znp: ZNP | None = None
         self._version_rsp = None
-        self._join_announce_tasks: dict[t.EUI64, asyncio.TimerHandle] = {}
+        # Joins waiting for an announcement: the joining NWK and the timer, by IEEE
+        self._join_announce_tasks: dict[t.EUI64, tuple[t.NWK, asyncio.TimerHandle]] = {}
 
     ##################################################################
     # Implementation of the core zigpy ControllerApplication methods #
@@ -75,7 +76,7 @@ class ControllerApplication(zigpy.application.ControllerApplication):
 
     async def disconnect(self):
         # Joins still waiting for an announcement must not be handled once disconnected
-        for handle in self._join_announce_tasks.values():
+        for _, handle in self._join_announce_tasks.values():
             handle.cancel()
 
         self._join_announce_tasks.clear()
@@ -456,7 +457,8 @@ class ControllerApplication(zigpy.application.ControllerApplication):
 
                 # Cancel any existing TC join timers so we don't double announce
                 if ieee in self._join_announce_tasks:
-                    self._join_announce_tasks.pop(ieee).cancel()
+                    _, handle = self._join_announce_tasks.pop(ieee)
+                    handle.cancel()
 
         self.packet_received(packet)
 
@@ -489,7 +491,8 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         self.create_task(self._discover_route(msg.SrcNwk))
 
         if msg.SrcIEEE in self._join_announce_tasks:
-            self._join_announce_tasks.pop(msg.SrcIEEE).cancel()
+            _, handle = self._join_announce_tasks.pop(msg.SrcIEEE)
+            handle.cancel()
 
         # If the device already exists, immediately trigger a join to update its NWK.
         try:
@@ -507,7 +510,7 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         # Some devices really don't like zigpy beginning its initialization process
         # before the device has announced itself. Wait a second or two before calling
         # `handle_join`, just in case the device announces itself first.
-        self._join_announce_tasks[msg.SrcIEEE] = asyncio.get_running_loop().call_later(
+        handle = asyncio.get_running_loop().call_later(
             DEVICE_JOIN_MAX_DELAY,
             lambda: self.handle_join(
                 nwk=msg.SrcNwk,
@@ -515,13 +518,19 @@ class ControllerApplication(zigpy.application.ControllerApplication):
                 parent_nwk=msg.ParentNwk,
             ),
         )
+        self._join_announce_tasks[msg.SrcIEEE] = (msg.SrcNwk, handle)
 
     def on_zdo_device_leave(self, msg: c.ZDO.LeaveInd.Callback) -> None:
         LOGGER.info("ZDO device left: %s", msg)
 
-        # A device that left before announcing itself must not be joined afterwards
+        # A device that left before announcing itself must not be joined afterwards. A
+        # late leave for an old NWK does not affect a pending join with a new one.
         if msg.IEEE in self._join_announce_tasks:
-            self._join_announce_tasks.pop(msg.IEEE).cancel()
+            nwk, handle = self._join_announce_tasks[msg.IEEE]
+
+            if nwk == msg.NWK:
+                del self._join_announce_tasks[msg.IEEE]
+                handle.cancel()
 
         self.handle_leave(nwk=msg.NWK, ieee=msg.IEEE)
 
