@@ -98,6 +98,26 @@ async def test_connect_skip_bootloader_failure(make_znp_server, mocker):
     await znp.disconnect()
 
 
+async def test_connect_skip_bootloader_cancelled(make_znp_server, mocker):
+    znp_server = make_znp_server(server_cls=BaseServerZNP)
+    mocker.patch("zigpy_znp.api.BOOTLOADER_PIN_TOGGLE_DELAY", 0.1)
+    znp = ZNP(config_for_port_path(znp_server.port_path))
+
+    tasks_before = asyncio.all_tasks()
+
+    # Cancel while the pins are being toggled
+    connect_task = asyncio.create_task(znp.connect(test_port=True))
+    await asyncio.sleep(0.05)
+    connect_task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await connect_task
+
+    # Nothing uses the closed port anymore
+    await asyncio.sleep(0)
+    assert asyncio.all_tasks() == tasks_before
+
+
 async def test_connect_skip_bootloader_rts_dtr_pins(make_znp_server, mocker):
     znp_server = make_znp_server(server_cls=BaseServerZNP)
     znp = ZNP(config_for_port_path(znp_server.port_path))
