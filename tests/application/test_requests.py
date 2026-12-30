@@ -578,6 +578,7 @@ async def test_request_recovery_route_rediscovery_af(device, failure, make_appli
         dst_ep=1,
         sequence=1,
         data=b"\x00",
+        ask_for_ack=True,
     )
 
     await was_route_discovered
@@ -619,6 +620,7 @@ async def test_request_aps_no_ack_persistent(device, make_application):
             dst_ep=1,
             sequence=1,
             data=b"\x00",
+            ask_for_ack=True,
         )
 
     assert exc_info.value.status == t.Status.APS_NO_ACK
