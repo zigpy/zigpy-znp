@@ -132,6 +132,17 @@ class NullableNodeDescriptor(zigpy.zdo.types.NodeDescriptor):
         return super().serialize()
 
 
+class TLVList(t.Bytes):
+    """Raw Zigbee R23 TLVs at the end of a ZDO response, absent in older ones."""
+
+    @classmethod
+    def deserialize(cls, data: bytes) -> tuple[TLVList, bytes]:
+        if not data:
+            raise ValueError("No TLVs present")
+
+        return cls(data), b""
+
+
 class AddrRequestType(t.enum8):
     SINGLE = 0x00
     EXTENDED = 0x01
@@ -978,6 +989,10 @@ class ZDO(t.CommandsBase, subsystem=t.Subsystem.ZDO):
                 "Node descriptor",
                 optional=True,
             ),
+            # Zigbee R23 devices append TLVs (the Fragmentation Parameters Global TLV
+            # always, the Selected Key Negotiation Method TLV optionally), which
+            # Z-Stack forwards as-is
+            t.Param("TLVs", TLVList, "R23 TLVs", optional=True),
         ),
     )
 
