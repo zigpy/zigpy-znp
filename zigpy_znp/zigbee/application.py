@@ -954,6 +954,28 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         last_error = None
 
         try:
+            # zigpy sets `FORCE_ROUTE_DISCOVERY` when it retries a request. Z-Stack has
+            # no transmit option for it and keeps using an `ACTIVE` routing table entry
+            # until a network status error removes it, so a route that silently drops
+            # frames past the first hop would be reused for every attempt. Rediscover
+            # the route explicitly before sending. This is best effort: the request is
+            # still sent if the discovery itself fails. While disconnected there is no
+            # route to discover, and the send below reports the lost connection. Packets
+            # with an APS ACK request get their discovery below, if the ACK is missing.
+            if (
+                zigpy.types.TransmitOptions.FORCE_ROUTE_DISCOVERY in packet.tx_options
+                and zigpy.types.TransmitOptions.ACK not in packet.tx_options
+                and dst_addr.mode == t.AddrMode.NWK
+                and dst_addr.address != self.state.node_info.nwk
+                and self._znp is not None
+            ):
+                try:
+                    await self._discover_route(dst_addr.address)
+                except (CommandNotRecognized, TimeoutError) as e:
+                    LOGGER.debug(
+                        "Forced route discovery to %s failed: %r", dst_addr.address, e
+                    )
+
             # We retry sending twice but the only devices that will use the second retry
             # attempt are sleeping end devices that silently switched parents from the
             # coordinator, as well as devices for which we just rediscovered a route.

@@ -670,6 +670,114 @@ async def test_request_aps_no_ack_persistent(device, make_application):
 
 
 @pytest.mark.parametrize("device", [FormedLaunchpadCC26X2R1])
+@pytest.mark.parametrize("force_route_discovery", [True, False])
+@pytest.mark.parametrize("ask_for_ack", [True, False])
+async def test_request_force_route_discovery(
+    device, force_route_discovery, ask_for_ack, make_application, mocker
+):
+    # zigpy sets `FORCE_ROUTE_DISCOVERY` on retries. Z-Stack keeps using an ACTIVE
+    # route that silently drops frames, so the route must be rediscovered first. With an
+    # APS ACK request, a missing ACK already leads to a discovery.
+    app, znp_server = make_application(server_cls=device)
+
+    await app.startup(auto_form=False)
+
+    mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.1)
+    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 1
+
+    device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
+
+    sent = []
+
+    def route_discovery_replier(req):
+        sent.append("route_discovery")
+        return c.ZDO.ExtRouteDisc.Rsp(Status=t.Status.SUCCESS)
+
+    def data_request_replier(req):
+        sent.append("data_request")
+        return c.AF.DataRequestExt.Rsp(Status=t.Status.SUCCESS)
+
+    znp_server.reply_to(
+        c.ZDO.ExtRouteDisc.Req(
+            Dst=device.nwk, Options=c.zdo.RouteDiscoveryOptions.UNICAST, partial=True
+        ),
+        responses=[route_discovery_replier],
+    )
+
+    znp_server.reply_to(
+        c.AF.DataRequestExt.Req(partial=True),
+        responses=[
+            data_request_replier,
+            c.AF.DataConfirm.Callback(Status=t.Status.SUCCESS, Endpoint=1, TSN=1),
+        ],
+    )
+
+    await app.request(
+        device=device,
+        profile=260,
+        cluster=1,
+        src_ep=1,
+        dst_ep=1,
+        sequence=1,
+        data=b"\x00",
+        ask_for_ack=ask_for_ack,
+        force_route_discovery=force_route_discovery,
+    )
+
+    if force_route_discovery and not ask_for_ack:
+        assert sent == ["route_discovery", "data_request"]
+    else:
+        assert sent == ["data_request"]
+
+    await app.shutdown()
+
+
+@pytest.mark.parametrize("device", [FormedLaunchpadCC26X2R1])
+@pytest.mark.parametrize("answered", [True, False])
+async def test_request_force_route_discovery_failure(
+    device, answered, make_application, mocker
+):
+    # A failed forced route discovery must not keep the request from being sent
+    app, znp_server = make_application(server_cls=device)
+
+    await app.startup(auto_form=False)
+
+    mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.1)
+    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 1
+    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_SREQ_TIMEOUT] = 0.1
+
+    device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
+
+    # The server has no handler for `ZDO.ExtRouteDisc`, so it is not recognized. Or it
+    # never answers it.
+    if not answered:
+        znp_server.reply_to(c.ZDO.ExtRouteDisc.Req(partial=True), responses=[])
+
+    data_request = znp_server.reply_to(
+        c.AF.DataRequestExt.Req(partial=True),
+        responses=[
+            c.AF.DataRequestExt.Rsp(Status=t.Status.SUCCESS),
+            c.AF.DataConfirm.Callback(Status=t.Status.SUCCESS, Endpoint=1, TSN=1),
+        ],
+    )
+
+    await app.request(
+        device=device,
+        profile=260,
+        cluster=1,
+        src_ep=1,
+        dst_ep=1,
+        sequence=1,
+        data=b"\x00",
+        force_route_discovery=True,
+    )
+
+    assert data_request.call_count == 1
+
+    await app.shutdown()
+
+
+@pytest.mark.parametrize("device", [FormedLaunchpadCC26X2R1])
 async def test_request_recovery_route_rediscovery_then_assoc_failure(
     device, make_application
 ):
@@ -1005,7 +1113,13 @@ async def test_send_packet_failure(device, make_application, mocker):
 
 
 @pytest.mark.parametrize("device", FORMED_DEVICES)
-async def test_send_packet_failure_disconnected(device, make_application, mocker):
+@pytest.mark.parametrize(
+    "tx_options",
+    [zigpy_t.TransmitOptions.NONE, zigpy_t.TransmitOptions.FORCE_ROUTE_DISCOVERY],
+)
+async def test_send_packet_failure_disconnected(
+    device, tx_options, make_application, mocker
+):
     app, znp_server = make_application(server_cls=device)
     await app.startup(auto_form=False)
 
@@ -1020,6 +1134,7 @@ async def test_send_packet_failure_disconnected(device, make_application, mocker
         profile_id=0x1234,
         cluster_id=0x0006,
         data=zigpy_t.SerializableBytes(b"test data"),
+        tx_options=tx_options,
     )
 
     with pytest.raises(zigpy.exceptions.DeliveryError) as excinfo:
