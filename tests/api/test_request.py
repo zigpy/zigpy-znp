@@ -404,6 +404,21 @@ async def test_send_failure_when_connection_lost(connected_znp):
     assert not any(znp._listeners.values())
 
 
+async def test_send_failure_when_port_closing(connected_znp, mocker):
+    znp, _ = connected_znp
+
+    # The transport is closing the lost port and has not called `connection_lost` yet
+    transport = znp._uart._transport
+    mocker.patch.object(transport, "is_closing", return_value=True)
+    mocker.patch.object(transport, "write", side_effect=OSError("device disconnected"))
+
+    with pytest.raises(DeliveryError) as e:
+        await znp.request(c.SYS.Ping.Req())
+
+    assert "Coordinator is disconnected" in str(e.value)
+    assert not any(znp._listeners.values())
+
+
 async def test_queued_request_fails_when_disconnecting(connected_znp):
     znp, _ = connected_znp
 
