@@ -971,7 +971,7 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             ):
                 try:
                     await self._discover_route(dst_addr.address)
-                except (CommandNotRecognized, InvalidCommandResponse) as e:
+                except (CommandNotRecognized, TimeoutError) as e:
                     LOGGER.debug(
                         "Forced route discovery to %s failed: %r", dst_addr.address, e
                     )

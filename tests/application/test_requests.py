@@ -733,7 +733,10 @@ async def test_request_force_route_discovery(
 
 
 @pytest.mark.parametrize("device", [FormedLaunchpadCC26X2R1])
-async def test_request_force_route_discovery_failure(device, make_application, mocker):
+@pytest.mark.parametrize("answered", [True, False])
+async def test_request_force_route_discovery_failure(
+    device, answered, make_application, mocker
+):
     # A failed forced route discovery must not keep the request from being sent
     app, znp_server = make_application(server_cls=device)
 
@@ -741,10 +744,15 @@ async def test_request_force_route_discovery_failure(device, make_application, m
 
     mocker.patch("zigpy_znp.zigbee.application.DATA_CONFIRM_TIMEOUT", new=0.1)
     app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_ARSP_TIMEOUT] = 1
+    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_SREQ_TIMEOUT] = 0.1
 
     device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
 
-    # The server has no handler for `ZDO.ExtRouteDisc`, so it is not recognized
+    # The server has no handler for `ZDO.ExtRouteDisc`, so it is not recognized. Or it
+    # never answers it.
+    if not answered:
+        znp_server.reply_to(c.ZDO.ExtRouteDisc.Req(partial=True), responses=[])
+
     data_request = znp_server.reply_to(
         c.AF.DataRequestExt.Req(partial=True),
         responses=[
