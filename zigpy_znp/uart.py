@@ -26,6 +26,16 @@ class ZnpMtProtocol(SerialProtocol):
         self._api = api
         self.url = url
 
+    @property
+    def is_connected(self) -> bool:
+        """Whether the port is open: neither closed by us nor lost."""
+        # The transport calls `connection_lost` only after it closed a lost port
+        return (
+            self._api is not None
+            and self._transport is not None
+            and not self._transport.is_closing()
+        )
+
     def close(self) -> None:
         """Closes the port."""
         super().close()

@@ -3,6 +3,7 @@ import gc
 import logging
 
 import pytest
+from zigpy.exceptions import DeliveryError
 
 import zigpy_znp.commands as c
 import zigpy_znp.config as conf
@@ -383,10 +384,57 @@ async def test_send_failure_when_disconnected(connected_znp):
     znp, _ = connected_znp
     znp._uart = None
 
-    with pytest.raises(RuntimeError) as e:
+    with pytest.raises(DeliveryError) as e:
         await znp.request(c.SYS.Ping.Req())
 
     assert "Coordinator is disconnected" in str(e.value)
+
+
+async def test_send_failure_when_connection_lost(connected_znp):
+    znp, znp_server = connected_znp
+
+    # The port is gone but nothing has called `disconnect` yet
+    znp_server._uart._transport.close()
+    assert znp._uart is not None
+
+    with pytest.raises(DeliveryError) as e:
+        await znp.request(c.SYS.Ping.Req())
+
+    assert "Coordinator is disconnected" in str(e.value)
+    assert not any(znp._listeners.values())
+
+
+async def test_send_failure_when_port_closing(connected_znp, mocker):
+    znp, _ = connected_znp
+
+    # The transport is closing the lost port and has not called `connection_lost` yet
+    transport = znp._uart._transport
+    mocker.patch.object(transport, "is_closing", return_value=True)
+    mocker.patch.object(transport, "write", side_effect=OSError("device disconnected"))
+
+    with pytest.raises(DeliveryError) as e:
+        await znp.request(c.SYS.Ping.Req())
+
+    assert "Coordinator is disconnected" in str(e.value)
+    assert not any(znp._listeners.values())
+
+
+async def test_queued_request_fails_when_disconnecting(connected_znp):
+    znp, _ = connected_znp
+
+    # The first request never gets a response, the second one waits for the lock
+    sent = asyncio.create_task(znp.request(c.SYS.Ping.Req()))
+    queued = asyncio.create_task(znp.request(c.UTIL.TimeAlive.Req()))
+    await asyncio.sleep(0.01)
+
+    await znp.disconnect()
+    await asyncio.wait([sent, queued], timeout=1)
+
+    with pytest.raises(DeliveryError) as e:
+        queued.result()
+
+    assert "Coordinator is disconnected" in str(e.value)
+    assert not any(znp._listeners.values())
 
 
 async def test_request_priority(connected_znp):

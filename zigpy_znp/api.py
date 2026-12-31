@@ -12,7 +12,7 @@ import typing
 
 from zigpy.datastructures import PriorityLock
 import zigpy.exceptions
-from zigpy.exceptions import NetworkNotFormed
+from zigpy.exceptions import DeliveryError, NetworkNotFormed
 import zigpy.state
 import zigpy.zdo.types as zdo_t
 
@@ -1013,6 +1013,14 @@ class ZNP:
             c.ZDO.MgmtPermitJoinReq.Req: -1,
         }.get(type(request), 0)
 
+    def _check_connected(self) -> None:
+        """
+        Raises an error that higher layers handle if a request cannot be sent.
+        """
+
+        if self._uart is None or not self._uart.is_connected:
+            raise DeliveryError("Coordinator is disconnected, cannot send request")
+
     async def request(
         self, request: t.CommandBase, timeout: int | None = None, **response_params
     ) -> t.CommandBase | None:
@@ -1047,8 +1055,7 @@ class ZNP:
 
         frame = request.to_frame(align=self.nvram.align_structs)
 
-        if self._uart is None:
-            raise RuntimeError("Coordinator is disconnected, cannot send request")
+        self._check_connected()
 
         # Immediately send reset requests
         ctx = (
@@ -1059,6 +1066,9 @@ class ZNP:
 
         # We should only be sending one SREQ at a time, according to the spec
         async with ctx:
+            # The connection may have been closed or lost while we waited for the lock
+            self._check_connected()
+
             LOGGER.debug("Sending request: %s", request)
 
             # If our request has no response, we cannot wait for one

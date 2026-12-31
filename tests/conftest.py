@@ -70,6 +70,9 @@ class ForwardingSerialTransport:
         assert self._is_connected
         self.protocol.data_received(data)
 
+    def is_closing(self):
+        return not self._is_connected
+
     def close(self, *, error=ValueError("Connection was closed")):  # noqa: B008
         LOGGER.debug("Closing %s", self)
 
