@@ -875,6 +875,58 @@ async def test_request_recovery_assoc_remove(
     await app.shutdown()
 
 
+async def test_disconnect_after_assoc_remove(make_application, mocker):
+    app, znp_server = make_application(server_cls=FormedLaunchpadCC26X2R1)
+    await app.startup(auto_form=False)
+
+    device = app.add_initialized_device(ieee=t.EUI64(range(8)), nwk=0xABCD)
+
+    assoc_device, _ = c.util.Device.deserialize(b"\xff" * 100)
+    assoc_device.shortAddr = device.nwk
+    assoc_device.nodeRelation = c.util.NodeRelation.CHILD_FFD_RX_IDLE
+
+    znp_server.reply_to(
+        c.AF.DataRequestExt.Req(partial=True),
+        responses=[
+            c.AF.DataRequestExt.Rsp(Status=t.Status.SUCCESS),
+            c.AF.DataConfirm.Callback(
+                Status=t.Status.MAC_TRANSACTION_EXPIRED, Endpoint=1, TSN=1
+            ),
+        ],
+    )
+    znp_server.reply_to(
+        c.UTIL.AssocGetWithAddress.Req(IEEE=device.ieee, partial=True),
+        responses=[c.UTIL.AssocGetWithAddress.Rsp(Device=assoc_device)],
+    )
+    did_assoc_remove = znp_server.reply_to(
+        c.UTIL.AssocRemove.Req(IEEE=device.ieee),
+        responses=[c.UTIL.AssocRemove.Rsp(Status=t.Status.SUCCESS)],
+    )
+
+    # The application disconnects while the route is being discovered
+    async def disconnect(nwk):
+        await app.disconnect()
+
+    mocker.patch.object(app, "_discover_route", side_effect=disconnect)
+
+    # The association can't be restored but this must not hide the error
+    with pytest.raises(DeliveryError) as excinfo:
+        await app.request(
+            device=device,
+            profile=260,
+            cluster=1,
+            src_ep=1,
+            dst_ep=1,
+            sequence=1,
+            data=b"\x00",
+        )
+
+    assert "Coordinator is disconnected" in str(excinfo.value)
+    assert did_assoc_remove.call_count == 1
+
+    await app.shutdown()
+
+
 @pytest.mark.parametrize("device", [FormedLaunchpadCC26X2R1])
 async def test_route_discovery_concurrency(device, make_application):
     app, znp_server = make_application(server_cls=device)
@@ -1005,24 +1057,32 @@ async def test_send_packet_failure(device, make_application, mocker):
 
 
 @pytest.mark.parametrize("device", FORMED_DEVICES)
-async def test_send_packet_failure_disconnected(device, make_application, mocker):
+@pytest.mark.parametrize("dst_ep", [0xBC, 0x00])
+@pytest.mark.parametrize("disconnected", [True, False])
+async def test_send_packet_failure_disconnected(
+    device, dst_ep, disconnected, make_application
+):
     app, znp_server = make_application(server_cls=device)
     await app.startup(auto_form=False)
 
-    app._znp = None
+    if disconnected:
+        app._znp = None
+    else:
+        # The connection was lost but the application has not disconnected yet
+        znp_server._uart._transport.close()
 
     packet = zigpy_t.ZigbeePacket(
         src=zigpy_t.AddrModeAddress(addr_mode=zigpy_t.AddrMode.NWK, address=0x0000),
-        src_ep=0x9A,
+        src_ep=dst_ep,
         dst=zigpy_t.AddrModeAddress(addr_mode=zigpy_t.AddrMode.NWK, address=0xEEFF),
-        dst_ep=0xBC,
+        dst_ep=dst_ep,
         tsn=0xDE,
         profile_id=0x1234,
         cluster_id=0x0006,
         data=zigpy_t.SerializableBytes(b"test data"),
     )
 
-    with pytest.raises(zigpy.exceptions.DeliveryError) as excinfo:
+    with pytest.raises(DeliveryError) as excinfo:
         await app.send_packet(packet)
 
     assert "Coordinator is disconnected" in str(excinfo.value)

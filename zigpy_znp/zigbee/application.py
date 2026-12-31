@@ -961,6 +961,11 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             for retry_attempt in range(2):
                 async with self._limit_concurrency(priority=packet.priority):
                     try:
+                        if self._znp is None:
+                            raise DeliveryError(
+                                "Coordinator is disconnected, cannot send request"
+                            )
+
                         # ZDO requests do not generate `AF.DataConfirm` messages
                         # indicating that a route is missing so we need to explicitly
                         # check for one.
@@ -1075,8 +1080,8 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         finally:
             # We *must* re-add the device association if we previously removed it but
             # the request still failed. Otherwise, it may be a direct child and we will
-            # not be able to find it again.
-            if not succeeded and tried_assoc_remove:
+            # not be able to find it again. Once disconnected, there is no way to.
+            if not succeeded and tried_assoc_remove and self._znp is not None:
                 assert child_association is not None
                 await self._znp.request(
                     c.UTIL.AssocAdd.Req(
