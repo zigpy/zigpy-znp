@@ -219,6 +219,10 @@ class APSLinkKeyTable(
     pass
 
 
+class APSLinkKeyTableSlots(basic.CompleteList, item_type=APSLinkKeyTableEntry):
+    """All slots of the table, including the unused ones its header doesn't count."""
+
+
 class LinkInfo(cstruct.CStruct):
     # Counter of transmission success/failures
     txCounter: basic.uint8_t
