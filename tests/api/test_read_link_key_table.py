@@ -80,6 +80,27 @@ async def test_read_link_keys_unused_slot(
     await znp.disconnect()
 
 
+@pytest.mark.parametrize("device", FORMED_ZSTACK3_DEVICES)
+async def test_read_link_keys_duplicate_slot(device, make_connected_znp):
+    """A later slot doesn't replace the key from the first slot of an address."""
+
+    znp, znp_server = await make_connected_znp(server_cls=device)
+    nvram = znp_server._nvram[ExNvIds.LEGACY]
+    align = znp.nvram.align_structs
+
+    await security.write_devices(znp, DEVICES, counter_increment=0, tclk_seed=TCLK_SEED)
+
+    slots, _ = t.APSLinkKeyTable.deserialize(
+        nvram[OsalNvIds.APS_LINK_KEY_TABLE], align=align
+    )
+    slots[2] = slots[2].replace(AddressManagerIndex=slots[0].AddressManagerIndex)
+    nvram[OsalNvIds.APS_LINK_KEY_TABLE] = slots.serialize(align=align)
+
+    assert await read_keys(znp) == [DEVICES[0].key, DEVICES[1].key, None]
+
+    await znp.disconnect()
+
+
 @pytest.mark.parametrize("trailing", [b"\x00", b"\xff" * 4])
 @pytest.mark.parametrize("device", FORMED_ZSTACK3_DEVICES)
 async def test_read_link_keys_trailing_bytes(device, trailing, make_connected_znp):

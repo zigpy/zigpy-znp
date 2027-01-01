@@ -246,6 +246,8 @@ async def read_unhashed_link_keys(
 
     LOGGER.debug("Read APS link key table: %s", slots)
 
+    seen_addresses = set()
+
     for entry in slots:
         key_index = entry.LinkKeyNvId - link_key_offset_base
 
@@ -267,6 +269,12 @@ async def read_unhashed_link_keys(
                 addr_mgr_entry,
             )
             continue
+
+        # Z-Stack uses the first slot of an address
+        if entry.AddressManagerIndex in seen_addresses:
+            continue
+
+        seen_addresses.add(entry.AddressManagerIndex)
 
         yield zigpy.state.Key(
             partner_ieee=addr_mgr_entry.extAddr,
