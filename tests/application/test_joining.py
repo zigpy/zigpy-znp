@@ -8,6 +8,7 @@ import zigpy.util
 import zigpy.zdo.types as zdo_t
 
 import zigpy_znp.commands as c
+import zigpy_znp.config as conf
 import zigpy_znp.types as t
 
 from ..conftest import (
@@ -166,7 +167,7 @@ async def test_permit_join_with_key(device, permit_result, make_application, moc
 
     await app.startup(auto_form=False)
 
-    mocker.patch.object(app, "permit", new=CoroutineMock(side_effect=permit_result))
+    mocker.patch.object(app, "_permit", new=CoroutineMock(side_effect=permit_result))
 
     with (
         contextlib.nullcontext()
@@ -177,10 +178,96 @@ async def test_permit_join_with_key(device, permit_result, make_application, moc
 
     await bdb_add_install_code
     await join_enable_install_code
-    assert app.permit.call_count == 1
+    assert app._permit.call_count == 1
 
     # The install code policy is reset right after
     await join_disable_install_code
+
+    await app.shutdown()
+
+
+@pytest.mark.parametrize("device", FORMED_ZSTACK3_DEVICES)
+async def test_permit_join_during_permit_with_key(device, make_application, mocker):
+    app, znp_server = make_application(server_cls=device)
+
+    ieee = t.EUI64.convert("EC:1B:BD:FF:FE:54:4F:40")
+    link_key = t.KeyData(bytes(range(16)))
+
+    # What Z-Stack would do with a joining device that has no install code
+    install_code_required = False
+    respond = True
+    joins_opened = []
+
+    def set_install_code_required(req):
+        nonlocal install_code_required
+
+        # Without a response, the worst case: the restriction is on either way
+        if respond or req.BdbJoinUsesInstallCodeKey:
+            install_code_required = bool(req.BdbJoinUsesInstallCodeKey)
+
+        if not respond:
+            return None
+
+        return c.AppConfig.BDBSetJoinUsesInstallCodeKey.Rsp(Status=t.Status.SUCCESS)
+
+    znp_server.reply_to(
+        c.AppConfig.BDBAddInstallCode.Req(partial=True),
+        responses=[c.AppConfig.BDBAddInstallCode.Rsp(Status=t.Status.SUCCESS)],
+    )
+    znp_server.reply_to(
+        c.AppConfig.BDBSetJoinUsesInstallCodeKey.Req(partial=True),
+        responses=[set_install_code_required],
+    )
+
+    await app.startup(auto_form=False)
+    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_SREQ_TIMEOUT] = 0.1
+
+    async def zigpy_permit(self, time_s=60, node=None):
+        joins_opened.append((time_s, install_code_required))
+
+    mocker.patch("zigpy.application.ControllerApplication.permit", new=zigpy_permit)
+
+    task = asyncio.create_task(
+        app.permit_with_link_key(node=ieee, link_key=link_key, time_s=254)
+    )
+
+    while not joins_opened:
+        await asyncio.sleep(0.01)
+
+    # Only devices with an install code can join at first
+    assert joins_opened == [(254, True)]
+
+    # Closing joins does not lift the restriction, other routers may still be open
+    await app.permit(time_s=0)
+    assert joins_opened[1:] == [(0, True)]
+
+    # Joins are then permitted for every device, before the first window ends
+    await app.permit(time_s=60)
+    assert joins_opened[2:] == [(60, False)]
+
+    # Lifting the restriction at the end of the first window fails
+    await app._set_install_code_required(True)
+    respond = False
+    task.cancel()
+
+    with pytest.raises(TimeoutError):
+        await task
+
+    respond = True
+    await app.permit(time_s=60)
+    assert joins_opened[3:] == [(60, False)]
+
+    # Z-Stack applies the restriction but we never receive the response
+    respond = False
+
+    with pytest.raises(TimeoutError):
+        await app.permit_with_link_key(node=ieee, link_key=link_key, time_s=254)
+
+    assert install_code_required
+
+    respond = True
+    await app.permit(time_s=60)
+    assert joins_opened[4:] == [(60, False)]
 
     await app.shutdown()
 
