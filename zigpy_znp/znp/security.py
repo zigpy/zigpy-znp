@@ -230,24 +230,34 @@ async def read_unhashed_link_keys(
 
     aps_key_data_table = [entry async for entry in table]
 
-    # The link key table's size is dynamic so it has junk at the end
     link_key_table_raw = await znp.nvram.osal_read(
         OsalNvIds.APS_LINK_KEY_TABLE, item_type=t.Bytes
     )
-    link_key_table = znp.nvram.deserialize(
-        link_key_table_raw, item_type=t.APSLinkKeyTable, allow_trailing=True
-    )
 
-    LOGGER.debug("Read APS link key table: %s", link_key_table)
+    # The header counts the used slots, but Z-Stack frees a slot in place, so they can
+    # be anywhere in the table. After that, some versions also write uninitialized
+    # memory to the header and the slots, so each slot has to be checked.
+    _num_entries, slots_raw = t.uint16_t.deserialize(link_key_table_raw)
+    slots = znp.nvram.deserialize(slots_raw, item_type=t.APSLinkKeyTableSlots)
 
-    for entry in link_key_table:
-        if entry.AuthenticationState != t.AuthenticationOption.AuthenticatedCBCK:
+    LOGGER.debug("Read APS link key table: %s", slots)
+
+    for entry in slots:
+        key_index = entry.LinkKeyNvId - link_key_offset_base
+
+        if (
+            entry.AuthenticationState != t.AuthenticationOption.AuthenticatedCBCK
+            or not 0 <= key_index < len(aps_key_data_table)
+            or entry.AddressManagerIndex >= len(addr_mgr_entries)
+        ):
             continue
 
-        key_table_entry = aps_key_data_table[entry.LinkKeyNvId - link_key_offset_base]
+        key_table_entry = aps_key_data_table[key_index]
         addr_mgr_entry = addr_mgr_entries[entry.AddressManagerIndex]
 
-        assert addr_mgr_entry.type & t.AddrMgrUserType.Security
+        # Z-Stack can release the address of a device without freeing its slot
+        if not addr_mgr_entry.type & t.AddrMgrUserType.Security:
+            continue
 
         yield zigpy.state.Key(
             partner_ieee=addr_mgr_entry.extAddr,
