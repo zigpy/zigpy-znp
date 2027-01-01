@@ -80,15 +80,36 @@ async def test_read_link_keys_unused_slot(
     await znp.disconnect()
 
 
+@pytest.mark.parametrize("trailing", [b"\x00", b"\xff" * 4])
 @pytest.mark.parametrize("device", FORMED_ZSTACK3_DEVICES)
-async def test_read_link_keys_released_address(device, make_connected_znp):
+async def test_read_link_keys_trailing_bytes(device, trailing, make_connected_znp):
+    """Trailing bytes that don't fill a slot don't fail the backup."""
+
+    znp, znp_server = await make_connected_znp(server_cls=device)
+    await security.write_devices(znp, DEVICES, counter_increment=0, tclk_seed=TCLK_SEED)
+    znp_server._nvram[ExNvIds.LEGACY][OsalNvIds.APS_LINK_KEY_TABLE] += trailing
+
+    assert await read_keys(znp) == [d.key for d in DEVICES]
+
+    await znp.disconnect()
+
+
+@pytest.mark.parametrize(
+    "user",
+    [
+        t.AddrMgrUserType.Assoc,
+        t.AddrMgrUserType.Assoc | t.AddrMgrUserType.Binding,
+    ],
+)
+@pytest.mark.parametrize("device", FORMED_ZSTACK3_DEVICES)
+async def test_read_link_keys_released_address(device, user, make_connected_znp):
     """A link key table slot can outlive the `Security` user of its address."""
 
     znp, _ = await make_connected_znp(server_cls=device)
     await security.write_devices(znp, DEVICES, counter_increment=0, tclk_seed=TCLK_SEED)
 
     entries = await security.read_addr_manager_entries(znp)
-    entries[1] = entries[1].replace(type=t.AddrMgrUserType.Assoc)
+    entries[1] = entries[1].replace(type=user)
     await security.write_addr_manager_entries(znp, entries)
 
     assert await read_keys(znp) == [DEVICES[0].key, None, DEVICES[2].key]

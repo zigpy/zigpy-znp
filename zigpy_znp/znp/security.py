@@ -238,6 +238,10 @@ async def read_unhashed_link_keys(
     # be anywhere in the table. After that, some versions also write uninitialized
     # memory to the header and the slots, so each slot has to be checked.
     _num_entries, slots_raw = t.uint16_t.deserialize(link_key_table_raw)
+
+    # Trailing bytes that don't fill a slot are ignored
+    slot_size = t.APSLinkKeyTableEntry.get_size(align=znp.nvram.align_structs)
+    slots_raw = slots_raw[: len(slots_raw) // slot_size * slot_size]
     slots = znp.nvram.deserialize(slots_raw, item_type=t.APSLinkKeyTableSlots)
 
     LOGGER.debug("Read APS link key table: %s", slots)
@@ -257,6 +261,11 @@ async def read_unhashed_link_keys(
 
         # Z-Stack can release the address of a device without freeing its slot
         if not addr_mgr_entry.type & t.AddrMgrUserType.Security:
+            LOGGER.debug(
+                "Skipping link key table slot %s, its address has no link key: %s",
+                entry,
+                addr_mgr_entry,
+            )
             continue
 
         yield zigpy.state.Key(
