@@ -53,8 +53,9 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         self._version_rsp = None
         # Joins waiting for an announcement: the joining NWK and the timer, by IEEE
         self._join_announce_tasks: dict[t.EUI64, tuple[t.NWK, asyncio.TimerHandle]] = {}
-        # Whether Z-Stack only lets devices with an install code join
+        # Whether Z-Stack may only let devices with an install code join
         self._install_code_required = False
+        self._install_code_required_lock = asyncio.Lock()
 
     ##################################################################
     # Implementation of the core zigpy ControllerApplication methods #
@@ -363,8 +364,8 @@ class ControllerApplication(zigpy.application.ControllerApplication):
             await self._permit(time_s)
             await asyncio.sleep(time_s)
         finally:
-            # Revert back to normal. The BDB config is not persistent so if this request
-            # fails, we will be back to normal the next time Z-Stack resets.
+            # Revert back to normal. If this request fails, the next `permit` does it.
+            # The BDB config is not persistent, so a reset of Z-Stack does as well.
             await self._set_install_code_required(False)
 
     async def _set_install_code_required(self, required: bool) -> None:
@@ -372,20 +373,26 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         Sets whether only devices with an install code can join.
         """
 
-        # Set before the request: a concurrent call may change it while we wait
-        self._install_code_required = required
+        async with self._install_code_required_lock:
+            previous = self._install_code_required
 
-        try:
-            await self._znp.request(
-                c.AppConfig.BDBSetJoinUsesInstallCodeKey.Req(
-                    BdbJoinUsesInstallCodeKey=required
-                ),
-                RspStatus=t.Status.SUCCESS,
-            )
-        except BaseException:
-            # Z-Stack may or may not have applied it, so the next `permit` resets it
+            # Without a response, Z-Stack may or may not have applied the request.
+            # Assume that the restriction is on, so the next `permit` lifts it.
             self._install_code_required = True
-            raise
+
+            try:
+                await self._znp.request(
+                    c.AppConfig.BDBSetJoinUsesInstallCodeKey.Req(
+                        BdbJoinUsesInstallCodeKey=required
+                    ),
+                    RspStatus=t.Status.SUCCESS,
+                )
+            except (CommandNotRecognized, InvalidCommandResponse):
+                # Z-Stack rejected the request, nothing changed
+                self._install_code_required = previous
+                raise
+
+            self._install_code_required = required
 
     async def _move_network_to_channel(
         self, new_channel: int, new_nwk_update_id: int

@@ -9,6 +9,7 @@ import zigpy.zdo.types as zdo_t
 
 import zigpy_znp.commands as c
 import zigpy_znp.config as conf
+from zigpy_znp.exceptions import InvalidCommandResponse
 import zigpy_znp.types as t
 
 from ..conftest import (
@@ -195,18 +196,22 @@ async def test_permit_join_during_permit_with_key(device, make_application, mock
 
     # What Z-Stack would do with a joining device that has no install code
     install_code_required = False
-    respond = True
+    unanswered_requests = 0
     joins_opened = []
 
     def set_install_code_required(req):
-        nonlocal install_code_required
+        nonlocal install_code_required, unanswered_requests
 
-        # Without a response, the worst case: the restriction is on either way
-        if respond or req.BdbJoinUsesInstallCodeKey:
-            install_code_required = bool(req.BdbJoinUsesInstallCodeKey)
+        if unanswered_requests > 0:
+            unanswered_requests -= 1
 
-        if not respond:
+            # The worst case: the restriction is on either way
+            if req.BdbJoinUsesInstallCodeKey:
+                install_code_required = True
+
             return None
+
+        install_code_required = bool(req.BdbJoinUsesInstallCodeKey)
 
         return c.AppConfig.BDBSetJoinUsesInstallCodeKey.Rsp(Status=t.Status.SUCCESS)
 
@@ -245,29 +250,90 @@ async def test_permit_join_during_permit_with_key(device, make_application, mock
     await app.permit(time_s=60)
     assert joins_opened[2:] == [(60, False)]
 
-    # Lifting the restriction at the end of the first window fails
+    # Lifting the restriction at the end of the first window fails, while joins are
+    # being permitted
     await app._set_install_code_required(True)
-    respond = False
+    unanswered_requests = 1
     task.cancel()
+
+    while unanswered_requests > 0:
+        await asyncio.sleep(0.01)
+
+    await app.permit(time_s=60)
+    assert joins_opened[3:] == [(60, False)]
 
     with pytest.raises(TimeoutError):
         await task
 
-    respond = True
-    await app.permit(time_s=60)
-    assert joins_opened[3:] == [(60, False)]
-
     # Z-Stack applies the restriction but we never receive the response
-    respond = False
+    unanswered_requests = 1
 
     with pytest.raises(TimeoutError):
         await app.permit_with_link_key(node=ieee, link_key=link_key, time_s=254)
 
     assert install_code_required
 
-    respond = True
     await app.permit(time_s=60)
     assert joins_opened[4:] == [(60, False)]
+
+    # The restriction is set again while the response to lifting it is on its way
+    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_SREQ_TIMEOUT] = 10
+    unanswered_requests = 1
+    lift = asyncio.create_task(app._set_install_code_required(False))
+
+    while unanswered_requests > 0:
+        await asyncio.sleep(0.01)
+
+    app._znp._config[conf.CONF_ZNP_CONFIG][conf.CONF_SREQ_TIMEOUT] = 0.1
+    unanswered_requests = 1
+    restrict = asyncio.create_task(app._set_install_code_required(True))
+    await asyncio.sleep(0)
+
+    znp_server.send(
+        c.AppConfig.BDBSetJoinUsesInstallCodeKey.Rsp(Status=t.Status.SUCCESS)
+    )
+    await lift
+
+    with pytest.raises(TimeoutError):
+        await restrict
+
+    await app.permit(time_s=60)
+    assert joins_opened[5:] == [(60, False)]
+
+    await app.shutdown()
+
+
+@pytest.mark.parametrize("device", FORMED_ZSTACK3_DEVICES)
+async def test_permit_join_after_rejected_permit_with_key(
+    device, make_application, mocker
+):
+    app, znp_server = make_application(server_cls=device)
+
+    znp_server.reply_to(
+        c.AppConfig.BDBAddInstallCode.Req(partial=True),
+        responses=[c.AppConfig.BDBAddInstallCode.Rsp(Status=t.Status.SUCCESS)],
+    )
+    znp_server.reply_to(
+        c.AppConfig.BDBSetJoinUsesInstallCodeKey.Req(partial=True),
+        responses=[
+            c.AppConfig.BDBSetJoinUsesInstallCodeKey.Rsp(Status=t.Status.FAILURE)
+        ],
+    )
+
+    await app.startup(auto_form=False)
+    mocker.patch.object(app, "_permit", new=CoroutineMock())
+
+    with pytest.raises(InvalidCommandResponse):
+        await app.permit_with_link_key(
+            node=t.EUI64.convert("EC:1B:BD:FF:FE:54:4F:40"),
+            link_key=t.KeyData(bytes(range(16))),
+        )
+
+    assert app._permit.call_count == 0
+
+    # The restriction was never on, so there is nothing to lift
+    await app.permit(time_s=60)
+    assert app._permit.call_count == 1
 
     await app.shutdown()
 
