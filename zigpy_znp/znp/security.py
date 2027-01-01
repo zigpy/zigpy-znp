@@ -270,7 +270,7 @@ async def read_unhashed_link_keys(
             )
             continue
 
-        # Z-Stack uses the first slot of an address
+        # Z-Stack also looks for the first slot of an address
         if entry.AddressManagerIndex in seen_addresses:
             continue
 
