@@ -452,20 +452,25 @@ async def write_devices(
     if znp.version < 3.0:
         return
 
-    # Make sure the new table is the same size as the old table. Because this type is
-    # prefixed by the number of entries, the trailing table bytes are not kept track of
-    # but still necessary, as the table has a static maximum capacity.
+    # Make sure the new table is the same size as the old table, as it has a static
+    # maximum capacity. The header only counts the used slots, but Z-Stack loads all of
+    # them: the others have to be marked as unused, otherwise each one becomes an entry
+    # for the device at address manager index 0.
     old_link_key_table = await znp.nvram.osal_read(
         OsalNvIds.APS_LINK_KEY_TABLE, item_type=t.Bytes
     )
 
-    unpadded_link_key_table = znp.nvram.serialize(link_key_table)
-    new_link_key_table_value = unpadded_link_key_table.ljust(
+    new_link_key_table_value = znp.nvram.serialize(link_key_table)
+    unused_size = len(old_link_key_table) - len(new_link_key_table_value)
+
+    if unused_size < 0:
+        raise RuntimeError("New link key table is larger than the current one")
+
+    unused_slot = znp.nvram.serialize(const.EMPTY_APS_LINK_KEY_TABLE_ENTRY)
+    new_link_key_table_value += unused_slot * (unused_size // len(unused_slot))
+    new_link_key_table_value = new_link_key_table_value.ljust(
         len(old_link_key_table), b"\x00"
     )
-
-    if len(new_link_key_table_value) > len(old_link_key_table):
-        raise RuntimeError("New link key table is larger than the current one")
 
     await znp.nvram.osal_write(OsalNvIds.APS_LINK_KEY_TABLE, new_link_key_table_value)
 

@@ -19,6 +19,12 @@ EMPTY_ADDR_MGR_ENTRY_ZSTACK3 = t.AddrMgrEntry(
     extAddr=t.EUI64.convert("FF:FF:FF:FF:FF:FF:FF:FF"),
 )
 
+EMPTY_APS_LINK_KEY_TABLE_ENTRY = t.APSLinkKeyTableEntry(
+    AddressManagerIndex=0xFFFE,
+    LinkKeyNvId=0xFFFF,
+    AuthenticationState=t.AuthenticationOption.NotAuthenticated,
+)
+
 EMPTY_KEY = t.NwkKeyDesc(
     KeySeqNum=0x00,
     Key=t.KeyData([0x00] * 16),
