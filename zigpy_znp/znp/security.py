@@ -196,6 +196,12 @@ async def read_hashed_link_keys(  # type:ignore[misc]
         if entry.extAddr == t.EUI64.convert("00:00:00:00:00:00:00:00"):
             continue
 
+        # Every device that joins gets an entry, but Z-Stack only uses the key derived
+        # from the seed once the device has verified it. Until then, and for devices
+        # that never request a unique key, it uses the well-known or install code key.
+        if entry.keyAttributes != t.KeyAttributes.VERIFIED_KEY:
+            continue
+
         # XXX: why do both of these types appear?
         # assert entry.keyType == t.KeyType.NWK
         # assert entry.keyType == t.KeyType.NONE

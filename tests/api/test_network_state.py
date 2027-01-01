@@ -198,6 +198,61 @@ async def test_load_devices_binding_user_bit(device, extra_users, make_connected
     await znp.disconnect()
 
 
+@pytest.mark.parametrize(
+    "attributes, has_key",
+    [
+        (t.KeyAttributes.VERIFIED_KEY, True),
+        (t.KeyAttributes.UNVERIFIED_KEY, False),
+        (t.KeyAttributes.PROVISIONAL_KEY, False),
+        (t.KeyAttributes.DEFAULT_KEY, False),
+    ],
+)
+@pytest.mark.parametrize("device", FORMED_ZSTACK3_DEVICES)
+async def test_load_devices_link_key_attributes(
+    device, attributes, has_key, make_connected_znp
+):
+    """Z-Stack creates a TCLK table entry for every device that joins, but only uses the
+    key derived from the seed once the device has verified it."""
+
+    from zigpy_znp.znp import security
+
+    znp, _ = await make_connected_znp(server_cls=device)
+    child = next(
+        entry
+        for entry in await security.read_addr_manager_entries(znp)
+        if entry.type & t.AddrMgrUserType.Assoc
+    )
+
+    entry = t.TCLKDevEntry(
+        txFrmCntr=12,
+        rxFrmCntr=34,
+        extAddr=child.extAddr,
+        keyAttributes=attributes,
+        keyType=t.KeyType.NONE,
+        SeedShift_IcIndex=5,
+    )
+
+    if znp.version >= 3.30:
+        await znp.nvram.write(item_id=ExNvIds.TCLK_TABLE, sub_id=0, value=entry)
+    else:
+        await znp.nvram.osal_write(OsalNvIds.LEGACY_TCLK_TABLE_START, entry)
+
+    await znp.load_network_info(load_devices=True)
+
+    # The device itself is read out either way
+    assert child.extAddr in znp.network_info.children
+    assert znp.network_info.nwk_addresses[child.extAddr] == child.nwkAddr
+
+    keys = [k for k in znp.network_info.key_table if k.partner_ieee == child.extAddr]
+
+    if has_key:
+        assert [(k.tx_counter, k.rx_counter) for k in keys] == [(12, 34)]
+    else:
+        assert not keys
+
+    await znp.disconnect()
+
+
 @pytest.mark.parametrize("device", FORMED_DEVICES)
 async def test_formation_failure_on_corrupted_nvram(device, make_connected_znp):
     formed_znp, _ = await make_connected_znp(server_cls=FormedLaunchpadCC26X2R1)
