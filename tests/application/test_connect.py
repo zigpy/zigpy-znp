@@ -1,9 +1,12 @@
 import asyncio
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
+import zigpy_znp.commands as c
 import zigpy_znp.config as conf
+import zigpy_znp.types as t
+from zigpy_znp.types.nvids import OsalNvIds
 from zigpy_znp.uart import connect as uart_connect
 from zigpy_znp.zigbee.application import ControllerApplication
 
@@ -191,5 +194,75 @@ async def test_watchdog(device, make_application):
     await app.startup(auto_form=False)
     await asyncio.sleep(0.6)
     assert len(app._watchdog_feed.mock_calls) >= 5
+
+    await app.shutdown()
+
+
+@pytest.mark.parametrize("device", FORMED_DEVICES)
+async def test_unexpected_reset(device, make_application):
+    app, znp_server = make_application(server_cls=device)
+    listener = Mock()
+    app.add_listener(listener)
+
+    reset_ind = c.SYS.ResetInd.Callback(
+        Reason=t.ResetReason.Watchdog,
+        TransportRev=2,
+        ProductId=1,
+        MajorRel=2,
+        MinorRel=7,
+        MaintRel=1,
+    )
+
+    await app.connect()
+
+    # The radio can also report a reset before we start the network
+    znp_server.send(reset_ind)
+    await asyncio.sleep(0.01)
+
+    # Our own resets are expected, both during startup and after it
+    await app.start_network()
+    await app._znp.reset()
+    await app.start_network()
+    assert not listener.connection_lost.mock_calls
+
+    # Z-Stack does not start the network again if it resets on its own. Only the first
+    # indication is reported.
+    znp_server.send(reset_ind)
+    znp_server.send(reset_ind)
+    await asyncio.sleep(0.01)
+    assert len(listener.connection_lost.mock_calls) == 1
+
+    # The watchdog cannot detect this, Z-Stack still responds to it
+    await app.watchdog_feed()
+
+    await app.shutdown()
+    assert len(listener.connection_lost.mock_calls) == 1
+
+
+@pytest.mark.parametrize("device", FORMED_DEVICES)
+async def test_unexpected_reset_while_waiting_for_nib(device, make_application, mocker):
+    app, znp_server = make_application(server_cls=device)
+    listener = Mock()
+    app.add_listener(listener)
+
+    await app.connect()
+    osal_read = app._znp.nvram.osal_read
+    did_reset = False
+
+    async def reset_before_read(nv_id, **kwargs):
+        nonlocal did_reset
+
+        if nv_id == OsalNvIds.NIB and not did_reset:
+            did_reset = True
+            znp_server.send(znp_server.reset_req(None))
+            await asyncio.sleep(0.01)
+
+        return await osal_read(nv_id, **kwargs)
+
+    mocker.patch.object(app._znp.nvram, "osal_read", side_effect=reset_before_read)
+    await app._znp.start_network()
+
+    assert len(listener.connection_lost.mock_calls) == 1
+    assert not app._znp.network_started
 
     await app.shutdown()
