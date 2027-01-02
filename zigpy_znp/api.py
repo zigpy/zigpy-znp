@@ -63,6 +63,9 @@ class ZNP:
         self.capabilities = None  # type: int
         self.version = None  # type: float
 
+        # Z-Stack does not start the network on its own after a reset
+        self.network_started = False
+
         self.nvram = NVRAMHelper(self)
         self.network_info: zigpy.state.NetworkInfo = None
         self.node_info: zigpy.state.NodeInfo = None
@@ -312,6 +315,8 @@ class ZNP:
                     " away from any sources of interference, like USB 3.0 ports, SSDs,"
                     " 2.4GHz routers, motherboards, etc."
                 ) from e
+
+        self.network_started = True
 
         LOGGER.debug("Waiting for NIB to stabilize")
 
@@ -641,6 +646,8 @@ class ZNP:
         A hard reset resets the serial port, causing the device to disconnect.
         """
 
+        self.network_started = False
+
         if wait_for_reset:
             await self.request_callback_rsp(
                 request=c.SYS.ResetReq.Req(Type=t.ResetType.Soft),
@@ -795,6 +802,7 @@ class ZNP:
         self._listeners.clear()
         self.version = None
         self.capabilities = None
+        self.network_started = False
 
     async def disconnect(self) -> None:
         """

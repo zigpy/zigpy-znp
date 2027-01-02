@@ -394,6 +394,10 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         """
 
         self._znp.callback_for_response(
+            c.SYS.ResetInd.Callback(partial=True), self.on_reset_indication
+        )
+
+        self._znp.callback_for_response(
             c.AF.IncomingMsg.Callback(partial=True), self.on_af_message
         )
 
@@ -429,6 +433,21 @@ class ControllerApplication(zigpy.application.ControllerApplication):
         Some commands are unhandled but frequently sent by devices on the network. To
         reduce unnecessary logging messages, they are given an explicit callback.
         """
+
+    def on_reset_indication(self, msg: c.SYS.ResetInd.Callback) -> None:
+        """
+        Z-Stack reset. If we did not request it, the network has to be started again but
+        the connection can still be open and Z-Stack still responds to the watchdog.
+        """
+
+        if not self._znp.network_started:
+            return
+
+        # Another indication can follow before we are disconnected
+        self._znp.network_started = False
+
+        LOGGER.warning("Coordinator reset unexpectedly: %s", msg)
+        self.connection_lost(RuntimeError(f"Coordinator reset unexpectedly: {msg}"))
 
     async def on_zdo_message(self, msg: c.ZDO.MsgCbIncoming.Callback) -> None:
         """
